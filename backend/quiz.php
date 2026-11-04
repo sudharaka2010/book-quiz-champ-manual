@@ -20,6 +20,18 @@ $method = $_SERVER['REQUEST_METHOD'];
 // Send a JSON response to JavaScript.
 function sendResponse(int $status, array $data): void
 {
+    global $pdo;
+    if (isset($pdo) && $pdo->inTransaction()) {
+        try {
+            if ($status < 400) saveQuizProgress($pdo);
+            else $pdo->rollBack();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            unset($_SESSION['quiz'], $_SESSION['banana']);
+            $status = 503;
+            $data = ['message' => 'Could not save quiz progress. Please retry.'];
+        }
+    }
     http_response_code($status);
     echo json_encode($data);
     exit;
@@ -84,6 +96,14 @@ function currentQuestion(array $quiz, array $questions): array
 // POST requests must include a valid CSRF token.
 if ($method === 'POST') {
     checkQuizCsrf();
+}
+
+try {
+    require __DIR__ . '/config.php';
+    loadQuizProgress($pdo);
+} catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
+    sendResponse(503, ['message' => 'Saved quizzes are unavailable. Check the profile/progress database migration.']);
 }
 
 // START QUIZ
@@ -195,8 +215,6 @@ if ($action === 'answer' && $method === 'POST') {
     if ($nextIndex === 4) {
 
         try {
-            require __DIR__ . '/config.php';
-
             $stmt = $pdo->prepare(
                 'INSERT INTO quiz_results
                  (user_id, difficulty, score)
