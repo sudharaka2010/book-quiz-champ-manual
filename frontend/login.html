@@ -23,7 +23,21 @@
             <input type="password" id="loginPassword"
                    autocomplete="current-password" required>
 
-            <button type="submit">Login</button>
+            <button type="submit" id="loginButton">Login</button>
+
+            <section id="loginVerification" hidden>
+                <p>Please verify your email to continue.</p>
+                <div class="verification-actions">
+                    <button type="button" id="loginSendCode" class="secondary-button">Send Code</button>
+                    <a id="loginMailpit" class="secondary-button" href="http://127.0.0.1:8025" target="_blank" rel="noopener" hidden>Open Mailpit</a>
+                </div>
+                <label for="loginCode">Verification Code</label>
+                <div class="verification-row">
+                    <input type="text" id="loginCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" disabled>
+                    <button type="button" id="loginVerifyCode" class="secondary-button" disabled>Verify</button>
+                </div>
+                <p id="loginVerificationStatus" class="verification-status" role="status" aria-live="polite"></p>
+            </section>
         </form>
 
         <p id="message" role="status" aria-live="polite"></p>
