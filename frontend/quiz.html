@@ -29,6 +29,19 @@
             <button id="submitAnswer" type="button" disabled>
                 Submit Answer
             </button>
+            <button id="hintButton" type="button" disabled>Hint</button>
+            <p id="hintText" role="status" aria-live="polite"></p>
+            <section id="bananaSection" hidden>
+                <h3>Solve a Banana puzzle to unlock a hint</h3>
+                <p>The IT question timer continues running.</p>
+                <img id="bananaImage" alt="Banana maths puzzle with a missing number">
+                <form id="bananaForm">
+                    <label for="bananaAnswer">Missing number (0–9)</label>
+                    <input id="bananaAnswer" type="number" min="0" max="9" step="1" required>
+                    <button id="bananaSubmit" type="submit">Check puzzle answer</button>
+                </form>
+            </section>
+            <p id="bananaMessage" role="status" aria-live="polite"></p>
         </section>
 
         <section id="resultSection" hidden>

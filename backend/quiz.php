@@ -1,4 +1,3 @@
-
 <?php
 
 // Book Quiz Champ - Quiz API
@@ -74,6 +73,7 @@ function currentQuestion(array $quiz, array $questions): array
         'difficulty' => $quiz['difficulty'],
         'question' => $item['question'],
         'options' => $item['options'],
+        'hint' => !empty($quiz['hint_unlocked']) ? $item['hint'] : null,
         'seconds_left' => max(
             0,
             (int) ceil($quiz['deadline'] - microtime(true))
@@ -105,6 +105,9 @@ if ($action === 'start' && $method === 'POST') {
         ]);
     }
 
+    // Reset the Banana challenge when starting a new quiz.
+    unset($_SESSION['banana']);
+
     $_SESSION['quiz'] = [
         'difficulty' => $difficulty,
         'index' => 0,
@@ -120,6 +123,7 @@ if ($action === 'start' && $method === 'POST') {
             $questions
         )
     ]);
+
 }
 
 // GET CURRENT QUESTION
@@ -216,6 +220,7 @@ if ($action === 'answer' && $method === 'POST') {
         $_SESSION['quiz']['score'] = $newScore;
         $_SESSION['quiz']['index'] = 4;
         $_SESSION['quiz']['completed'] = true;
+        unset($_SESSION['banana'], $_SESSION['quiz']['hint_unlocked']);
 
         sendResponse(200, [
             'completed' => true,
@@ -228,6 +233,7 @@ if ($action === 'answer' && $method === 'POST') {
     }
 
     // Move to the next question.
+    unset($_SESSION['banana'], $_SESSION['quiz']['hint_unlocked']);
     $_SESSION['quiz']['score'] = $newScore;
     $_SESSION['quiz']['index'] = $nextIndex;
     $_SESSION['quiz']['deadline'] = microtime(true) + 45;

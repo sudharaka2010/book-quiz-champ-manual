@@ -37,7 +37,7 @@ input {
     border-radius: 5px;
 }
 
-button {
+button, .quiz-link {
     width: 100%;
     padding: 12px;
     margin-top: 20px;
@@ -48,12 +48,13 @@ button {
     cursor: pointer;
 }
 
-button:hover {
+button:hover, .quiz-link:hover {
     background: #163d4d;
 }
 
 #message {
     text-align: center;
+    min-height: 20px;
 }
 
 
@@ -62,26 +63,22 @@ button:hover {
     gap: 10px;
 }
 
-.difficulty-options button:disabled {
-    background: #aeb8bf;
-    cursor: not-allowed;
+.quiz-link {
+    display: block;
+    text-align: center;
+    text-decoration: none;
 }
-
-#message {
-    min-height: 20px;
-}
-
 
 /* Quiz page */
-
 .quiz-container {
-    max-width: 520px;
+    max-width: 600px;
 }
 
 .quiz-info {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 10px;
     margin: 20px 0;
 }
 
@@ -120,25 +117,12 @@ button:hover {
 .answer-option.selected {
     background: #dcecf1;
     border: 2px solid #205062;
+    outline: 3px solid #bc8b22;
 }
 
-.answer-option:disabled {
+button:disabled {
+    opacity: 0.65;
     cursor: not-allowed;
-}
-
-.quiz-link {
-    display: block;
-    padding: 12px;
-    margin-top: 12px;
-    text-align: center;
-    text-decoration: none;
-    background: #205062;
-    color: white;
-    border-radius: 5px;
-}
-
-.quiz-link:hover {
-    background: #163d4d;
 }
 
 .back-link {
@@ -146,6 +130,16 @@ button:hover {
     margin-top: 20px;
     text-align: center;
     color: #205062;
+}
+
+#bananaImage {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+
+#hintText, #bananaMessage {
+    overflow-wrap: anywhere;
 }
 
 [hidden] {

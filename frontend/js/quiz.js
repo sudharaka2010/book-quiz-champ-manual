@@ -9,6 +9,15 @@ const progressText = document.getElementById("progress");
 const levelText = document.getElementById("level");
 const message = document.getElementById("message");
 
+const hintButton = document.getElementById("hintButton");
+const hintText = document.getElementById("hintText");
+const bananaSection = document.getElementById("bananaSection");
+const bananaForm = document.getElementById("bananaForm");
+const bananaSubmit = document.getElementById("bananaSubmit");
+const bananaMessage = document.getElementById("bananaMessage");
+let hintBusy = false;
+let questionVersion = 0;
+
 let currentQuestion = null;
 let selectedAnswer = null;
 let csrfToken = "";
@@ -30,7 +39,7 @@ async function getToken() {
 }
 
 // Send a request to the PHP Quiz API.
-async function api(action, data = null) {
+async function api(action, data = null, endpoint = "quiz") {
     const settings = {
         method: data === null ? "GET" : "POST"
     };
@@ -44,7 +53,7 @@ async function api(action, data = null) {
     }
 
     const response = await fetch(
-        `../backend/quiz.php?action=${action}`,
+        `../backend/${endpoint}.php?action=${action}`,
         settings
     );
 
@@ -68,7 +77,14 @@ async function api(action, data = null) {
 function showQuestion(question, feedback = "") {
     clearInterval(timer);
 
+    questionVersion++;
     currentQuestion = question;
+    hintBusy = false;
+    hintText.textContent = question.hint || "";
+    hintButton.disabled = Boolean(question.hint);
+    bananaSection.hidden = true;
+    bananaMessage.textContent = "";
+    bananaForm.reset();
     selectedAnswer = null;
     busy = false;
 
@@ -116,8 +132,8 @@ function showQuestion(question, feedback = "") {
     // Use time remaining from PHP, not a fresh 45 seconds.
     deadline = Date.now() + question.seconds_left * 1000;
 
-    updateTimer();
     timer = setInterval(updateTimer, 250);
+    updateTimer();
 }
 
 // Update the visible countdown.
@@ -146,6 +162,8 @@ async function submitAnswer(answer) {
     busy = true;
     clearInterval(timer);
     submitButton.disabled = true;
+    hintButton.disabled = true;
+    bananaSection.hidden = true;
 
     document.querySelectorAll(".answer-option")
         .forEach(button => button.disabled = true);
@@ -178,6 +196,7 @@ async function submitAnswer(answer) {
         busy = false;
         submitButton.disabled = false;
         submitButton.textContent = "Retry Submission";
+        hintButton.disabled = hintBusy || Boolean(hintText.textContent) || Date.now() >= deadline;
 
         if (Date.now() >= deadline) {
             selectedAnswer = null;
@@ -189,6 +208,7 @@ async function submitAnswer(answer) {
 function showResult(result) {
     clearInterval(timer);
     currentQuestion = null;
+    questionVersion++;
 
     quizSection.hidden = true;
     resultSection.hidden = false;
@@ -224,6 +244,19 @@ async function startQuiz() {
     try {
         csrfToken = await getToken();
 
+        // Refreshing a finished quiz should show its result, not start again.
+        if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+            try {
+                const result = await api("result");
+                if (result.difficulty === difficulty) {
+                    showResult(result);
+                    return;
+                }
+            } catch (error) {
+                if (error.status !== 404) throw error;
+            }
+        }
+
         try {
             const result = await api("start", { difficulty });
             showQuestion(result.question);
@@ -241,5 +274,52 @@ async function startQuiz() {
         message.textContent = error.message;
     }
 }
+
+// Hint requests never pause or reset the IT timer.
+async function requestHint(action, details = {}) {
+    if (busy || hintBusy || !currentQuestion || Date.now() >= deadline) return;
+    const version = questionVersion;
+    const questionId = currentQuestion.id;
+    hintBusy = true;
+    hintButton.disabled = true;
+    bananaSubmit.disabled = true;
+    bananaMessage.textContent = "Contacting Banana challenge...";
+    try {
+        const result = await api(action, { question_id: questionId, ...details }, "banana");
+        // Ignore a response belonging to a question that has already ended.
+        if (version !== questionVersion || busy || Date.now() >= deadline) return;
+        bananaMessage.textContent = result.message || "Enter the missing number.";
+        if (result.hint) {
+            hintText.textContent = result.hint;
+            bananaSection.hidden = true;
+        } else if (result.question) {
+            const image = document.getElementById("bananaImage");
+            image.src = result.question;
+            bananaSection.hidden = false;
+        } else if (action === "check") {
+            bananaSection.hidden = true;
+        }
+    } catch (error) {
+        if (version === questionVersion && !busy) {
+            bananaMessage.textContent = error.message + " You can continue the IT quiz.";
+        }
+    } finally {
+        if (version === questionVersion) {
+            hintBusy = false;
+            hintButton.disabled = busy || Boolean(hintText.textContent) || Date.now() >= deadline;
+            bananaSubmit.disabled = busy || Date.now() >= deadline;
+        }
+    }
+}
+
+hintButton.addEventListener("click", () => requestHint("get"));
+bananaForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!bananaForm.reportValidity()) return;
+    requestHint("check", { answer: Number(document.getElementById("bananaAnswer").value) });
+});
+document.getElementById("bananaImage").addEventListener("error", () => {
+    bananaMessage.textContent = "Puzzle image unavailable. You can continue the IT quiz.";
+});
 
 startQuiz();
