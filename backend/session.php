@@ -34,5 +34,6 @@ function startPlayerSession(): void
 
 function isLoggedIn(): bool
 {
-    return isset($_SESSION['player_id']);
+    return isset($_SESSION['player_id']) &&
+        ($_SESSION['email_verified'] ?? false) === true;
 }

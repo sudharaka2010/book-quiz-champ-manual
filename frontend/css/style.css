@@ -145,3 +145,44 @@ button:disabled {
 [hidden] {
     display: none !important;
 }
+
+/* Inline email verification uses the existing registration card. */
+.verification-actions, .verification-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.verification-actions .secondary-button, .verification-row .secondary-button {
+    width: auto;
+    margin: 0;
+    padding: 10px 12px;
+    border: 1px solid #205062;
+    border-radius: 5px;
+    background: white;
+    color: #205062;
+    font: inherit;
+    font-size: 14px;
+    text-align: center;
+    text-decoration: none;
+}
+
+.verification-row input {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+}
+
+.verification-status {
+    margin: 8px 0 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+
+.verification-status.success { color: #23723b; }
+.verification-status.error { color: #b42318; }
+
+@media (max-width: 360px) {
+    .verification-actions { flex-wrap: wrap; }
+}

@@ -18,15 +18,26 @@
             <input type="text" id="name" required maxlength="100">
 
             <label for="email">Email</label>
-            <input type="email" id="email" required>
+            <input type="email" id="email" autocomplete="email" maxlength="150" required>
+
+            <div class="verification-actions">
+                <button type="button" id="sendCode" class="secondary-button" disabled>Send Code</button>
+                <a class="secondary-button" href="http://127.0.0.1:8025" target="_blank" rel="noopener">Open Mailpit</a>
+            </div>
+            <label for="verificationCode">Verification Code</label>
+            <div class="verification-row">
+                <input type="text" id="verificationCode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" disabled>
+                <button type="button" id="verifyCode" class="secondary-button" disabled>Verify</button>
+            </div>
+            <p id="verificationStatus" class="verification-status" role="status" aria-live="polite"></p>
 
             <label for="password">Password</label>
-            <input type="password" id="password" required minlength="12">
+            <input type="password" id="password" autocomplete="new-password" required minlength="12" maxlength="72">
 
             <label for="confirmPassword">Confirm Password</label>
-            <input type="password" id="confirmPassword" required>
+            <input type="password" id="confirmPassword" autocomplete="new-password" required maxlength="72">
 
-            <button type="submit">Register</button>
+            <button type="submit" id="registerButton" disabled>Register</button>
         </form>
 
         <p id="message" role="status" aria-live="polite"></p>
