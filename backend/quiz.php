@@ -117,6 +117,7 @@ if ($action === 'start' && $method === 'POST') {
     ];
 
     sendResponse(200, [
+        'message' => 'Quiz started.',
         'question' => currentQuestion(
             $_SESSION['quiz'],
             $questions

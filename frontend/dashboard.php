@@ -20,24 +20,28 @@ $name = htmlspecialchars(
 
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard - Book Quiz Champ</title>
     <link rel="stylesheet" href="css/style.css">
 </head>
+
 <body>
 
     <main class="container">
         <h1>Book Quiz Champ</h1>
 
-        <h2>Welcome, <?= $name ?>!</h2>
+        <h2>Welcome,
+            <?= $name ?>!
+        </h2>
 
         <p>You have successfully logged in.</p>
 
         <h3>IT Quiz Book</h3>
         <p>Choose your difficulty to start playing.</p>
+
 
         <section class="difficulty-options">
             <a class="quiz-link" href="quiz.html?difficulty=easy">Easy</a>
@@ -54,4 +58,5 @@ $name = htmlspecialchars(
 
     <script src="js/auth.js"></script>
 </body>
+
 </html>
