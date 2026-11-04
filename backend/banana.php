@@ -1,0 +1,200 @@
+<?php
+
+// Book Quiz Champ - Banana API
+require __DIR__ . '/session.php';
+
+startPlayerSession();
+
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+
+function respond(int $status, array $data): void
+{
+    http_response_code($status);
+    echo json_encode($data);
+    exit;
+}
+
+// Only authenticated players can use the challenge.
+if (!isLoggedIn()) {
+    respond(401, ['message' => 'Please log in first.']);
+}
+
+// Only POST requests are allowed.
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    respond(405, ['message' => 'POST request required.']);
+}
+
+// Check CSRF token.
+$token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+$saved = $_SESSION['csrf'] ?? '';
+
+if (!is_string($token) || !is_string($saved) ||
+    $saved === '' || !hash_equals($saved, $token)) {
+    respond(403, ['message' => 'Invalid security token.']);
+}
+
+if (stripos($_SERVER['CONTENT_TYPE'] ?? '',
+    'application/json') !== 0) {
+    respond(415, ['message' => 'JSON is required.']);
+}
+
+if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 4096) {
+    respond(413, ['message' => 'Request is too large.']);
+}
+
+$data = json_decode(file_get_contents('php://input'));
+
+if (!is_object($data)) {
+    respond(400, ['message' => 'Invalid request data.']);
+}
+
+$action = $_GET['action'] ?? '';
+
+// Bind every challenge to the active, unexpired IT question.
+$quiz = $_SESSION['quiz'] ?? null;
+if (!$quiz || $quiz['completed']) {
+    respond(403, ['message' => 'Start an IT quiz question first.']);
+}
+$questions = require __DIR__ . '/questions.php';
+$item = $questions[$quiz['difficulty']][$quiz['index']];
+if (!is_int($data->question_id ?? null) || $data->question_id !== $item['id']) {
+    respond(409, ['message' => 'This is not the current question.']);
+}
+if (microtime(true) >= $quiz['deadline']) {
+    respond(409, ['message' => 'This IT question has expired.']);
+}
+if (isset($_SESSION['banana']) && $_SESSION['banana']['question_id'] !== $item['id']) {
+    unset($_SESSION['banana']);
+}
+
+// GET A BANANA PUZZLE
+if ($action === 'get') {
+
+    if (!empty($_SESSION['quiz']['hint_unlocked'])) {
+        respond(200, ['hint' => $item['hint'], 'message' => 'Hint already unlocked.']);
+    }
+    if (isset($_SESSION['banana'])) {
+        if ($_SESSION['banana']['attempted']) {
+            respond(409, ['message' => 'You have already attempted this puzzle.']);
+        }
+        respond(200, ['question' => $_SESSION['banana']['question']]);
+    }
+    if (!function_exists('curl_init')) {
+        respond(503, ['message' => 'Banana API is unavailable. Continue the IT quiz.']);
+    }
+
+    $url = 'https://marcconrad.com/uob/banana/api.php?out=json';
+
+    $curl = curl_init($url);
+
+    curl_setopt_array($curl, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT => 10,
+        CURLOPT_FOLLOWLOCATION => false
+    ]);
+
+    $response = curl_exec($curl);
+    $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+
+    curl_close($curl);
+
+    if ($response === false || $httpCode !== 200) {
+        respond(503, [
+            'message' => 'Banana API is unavailable.'
+        ]);
+    }
+
+    $puzzle = json_decode($response, true);
+
+    if (!is_array($puzzle) ||
+        !isset($puzzle['question'], $puzzle['solution']) ||
+        !is_string($puzzle['question']) ||
+        !is_int($puzzle['solution']) ||
+        $puzzle['solution'] < 0 ||
+        $puzzle['solution'] > 9) {
+        respond(502, [
+            'message' => 'Invalid Banana API response.'
+        ]);
+    }
+
+    // Accept only puzzle images from the expected source.
+    $parts = parse_url($puzzle['question']);
+
+    if (!$parts ||
+        ($parts['scheme'] ?? '') !== 'https' ||
+        ($parts['host'] ?? '') !== 'www.sanfoh.com' ||
+        !preg_match(
+            '~^/uob/banana/data/[a-zA-Z0-9_-]+\.png$~',
+            $parts['path'] ?? ''
+        ) ||
+        isset($parts['user']) || isset($parts['pass']) ||
+        isset($parts['port']) || isset($parts['query']) ||
+        isset($parts['fragment'])) {
+        respond(502, [
+            'message' => 'Invalid puzzle image URL.'
+        ]);
+    }
+
+    if (microtime(true) >= $quiz['deadline']) {
+        respond(409, ['message' => 'This IT question has expired.']);
+    }
+
+    // Keep the solution on the PHP server.
+    $_SESSION['banana'] = [
+        'question_id' => $item['id'],
+        'question' => $puzzle['question'],
+        'solution' => $puzzle['solution'],
+        'attempted' => false
+    ];
+
+    // Send only the picture to JavaScript.
+    respond(200, [
+        'question' => $puzzle['question'],
+        'message' => 'Solve the Banana puzzle.'
+    ]);
+}
+
+// CHECK THE PLAYER'S ANSWER
+if ($action === 'check') {
+
+    if (!isset($_SESSION['banana'])) {
+        respond(404, [
+            'message' => 'Start a Banana challenge first.'
+        ]);
+    }
+
+    if ($_SESSION['banana']['attempted']) {
+        respond(409, [
+            'message' => 'Challenge already attempted.'
+        ]);
+    }
+
+    $answer = $data->answer ?? null;
+
+    if (!is_int($answer) || $answer < 0 || $answer > 9) {
+        respond(422, [
+            'message' => 'Enter a number from 0 to 9.'
+        ]);
+    }
+
+    $correct = $answer === $_SESSION['banana']['solution'];
+
+    // Only one attempt is allowed.
+    $_SESSION['banana']['attempted'] = true;
+
+    if ($correct) {
+        $_SESSION['quiz']['hint_unlocked'] = true;
+    }
+
+    respond(200, [
+        'hint' => $correct ? $item['hint'] : null,
+        'correct' => $correct,
+        'message' => $correct
+            ? 'Correct! Your IT hint is unlocked.'
+            : 'Incorrect answer. Continue the IT question without a hint.'
+    ]);
+}
+
+respond(404, ['message' => 'Unknown action.']);

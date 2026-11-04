@@ -1,4 +1,3 @@
-
 <?php
 
 // Shared session settings for login and dashboard.

@@ -1,9 +1,10 @@
-
 <?php
 
 require __DIR__ . '/../backend/session.php';
 
 startPlayerSession();
+
+header('Cache-Control: no-store');
 
 if (!isLoggedIn()) {
     header('Location: login.html');
@@ -39,12 +40,10 @@ $name = htmlspecialchars(
         <p>Choose your difficulty to start playing.</p>
 
         <section class="difficulty-options">
-            <button type="button" disabled>Easy</button>
-            <button type="button" disabled>Medium</button>
-            <button type="button" disabled>Hard</button>
+            <a class="quiz-link" href="quiz.html?difficulty=easy">Easy</a>
+            <a class="quiz-link" href="quiz.html?difficulty=medium">Medium</a>
+            <a class="quiz-link" href="quiz.html?difficulty=hard">Hard</a>
         </section>
-
-        <p>Quiz gameplay will be added in the next feature.</p>
 
         <button id="logoutButton" type="button">
             Logout
