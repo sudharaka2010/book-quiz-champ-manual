@@ -23,8 +23,8 @@ unset($_SESSION['profile_message']);
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<main class="container">
-    <h1>Book Quiz Champ</h1>
+<main class="container profile-container">
+    <h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
     <h2>Player Profile</h2>
     <?php if ($player['profile_image']): ?>
         <img class="profile-avatar" src="../backend/profile.php?action=image" alt="Your profile picture">
