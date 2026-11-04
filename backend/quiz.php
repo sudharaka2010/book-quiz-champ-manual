@@ -1,0 +1,266 @@
+
+<?php
+
+// Book Quiz Champ - Quiz API
+require __DIR__ . '/session.php';
+
+startPlayerSession();
+
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+
+// Only logged-in players can play.
+if (!isLoggedIn()) {
+    sendResponse(401, ['message' => 'Please log in first.']);
+}
+
+$questions = require __DIR__ . '/questions.php';
+$action = $_GET['action'] ?? '';
+$method = $_SERVER['REQUEST_METHOD'];
+
+// Send a JSON response to JavaScript.
+function sendResponse(int $status, array $data): void
+{
+    http_response_code($status);
+    echo json_encode($data);
+    exit;
+}
+
+// Read JSON sent from JavaScript.
+function readJson(): object
+{
+    if (stripos($_SERVER['CONTENT_TYPE'] ?? '',
+        'application/json') !== 0) {
+        sendResponse(415, ['message' => 'JSON is required.']);
+    }
+
+    if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 4096) {
+        sendResponse(413, ['message' => 'Request is too large.']);
+    }
+
+    $data = json_decode(file_get_contents('php://input'));
+
+    if (!is_object($data)) {
+        sendResponse(400, ['message' => 'Invalid request data.']);
+    }
+
+    return $data;
+}
+
+// Validate the CSRF token for POST requests.
+function checkQuizCsrf(): void
+{
+    $token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
+    $saved = $_SESSION['csrf'] ?? '';
+
+    if (!is_string($token) ||
+        !is_string($saved) ||
+        $saved === '' ||
+        !hash_equals($saved, $token)) {
+        sendResponse(403, ['message' => 'Invalid security token.']);
+    }
+}
+
+// Return a question without its correct answer.
+function currentQuestion(array $quiz, array $questions): array
+{
+    $index = $quiz['index'];
+    $item = $questions[$quiz['difficulty']][$index];
+
+    return [
+        'id' => $item['id'],
+        'number' => $index + 1,
+        'total' => 4,
+        'difficulty' => $quiz['difficulty'],
+        'question' => $item['question'],
+        'options' => $item['options'],
+        'seconds_left' => max(
+            0,
+            (int) ceil($quiz['deadline'] - microtime(true))
+        )
+    ];
+}
+
+// POST requests must include a valid CSRF token.
+if ($method === 'POST') {
+    checkQuizCsrf();
+}
+
+// START QUIZ
+if ($action === 'start' && $method === 'POST') {
+
+    $data = readJson();
+    $difficulty = $data->difficulty ?? null;
+
+    if (!is_string($difficulty) ||
+        !isset($questions[$difficulty])) {
+        sendResponse(422, ['message' => 'Invalid difficulty.']);
+    }
+
+    // Do not accidentally reset an unfinished quiz.
+    if (isset($_SESSION['quiz']) &&
+        !($_SESSION['quiz']['completed'] ?? false)) {
+        sendResponse(409, [
+            'message' => 'Finish your current quiz first.'
+        ]);
+    }
+
+    $_SESSION['quiz'] = [
+        'difficulty' => $difficulty,
+        'index' => 0,
+        'score' => 0,
+        'deadline' => microtime(true) + 45,
+        'completed' => false
+    ];
+
+    sendResponse(200, [
+        'message' => 'Quiz started.',
+        'question' => currentQuestion(
+            $_SESSION['quiz'],
+            $questions
+        )
+    ]);
+}
+
+// GET CURRENT QUESTION
+if ($action === 'question' && $method === 'GET') {
+
+    if (!isset($_SESSION['quiz'])) {
+        sendResponse(404, ['message' => 'Start a quiz first.']);
+    }
+
+    if ($_SESSION['quiz']['completed']) {
+        sendResponse(409, [
+            'message' => 'Quiz completed. View your result.'
+        ]);
+    }
+
+    sendResponse(200, [
+        'question' => currentQuestion(
+            $_SESSION['quiz'],
+            $questions
+        )
+    ]);
+}
+
+// SUBMIT ANSWER
+if ($action === 'answer' && $method === 'POST') {
+
+    if (!isset($_SESSION['quiz'])) {
+        sendResponse(404, ['message' => 'Start a quiz first.']);
+    }
+
+    $quiz = $_SESSION['quiz'];
+
+    if ($quiz['completed']) {
+        sendResponse(409, [
+            'message' => 'This quiz is already completed.'
+        ]);
+    }
+
+    $data = readJson();
+    $questionId = $data->question_id ?? null;
+    $answer = $data->answer ?? null;
+
+    $item = $questions[$quiz['difficulty']][$quiz['index']];
+
+    // Prevent old or duplicate question submissions.
+    if (!is_int($questionId) || $questionId !== $item['id']) {
+        sendResponse(409, [
+            'message' => 'This is not the current question.'
+        ]);
+    }
+
+    // null represents a skipped or timed-out question.
+    if ($answer !== null &&
+        (!is_int($answer) || $answer < 0 || $answer > 3)) {
+        sendResponse(422, ['message' => 'Invalid answer.']);
+    }
+
+    // PHP checks the real deadline, not the browser timer.
+    $expired = microtime(true) > $quiz['deadline'];
+
+    $correct = !$expired &&
+               $answer !== null &&
+               $answer === $item['answer'];
+
+    $newScore = $quiz['score'] + ($correct ? 1 : 0);
+    $nextIndex = $quiz['index'] + 1;
+
+    // FINAL QUESTION: save the result once.
+    if ($nextIndex === 4) {
+
+        try {
+            require __DIR__ . '/config.php';
+
+            $stmt = $pdo->prepare(
+                'INSERT INTO quiz_results
+                 (user_id, difficulty, score)
+                 VALUES (:user_id, :difficulty, :score)'
+            );
+
+            $stmt->execute([
+                'user_id' => $_SESSION['player_id'],
+                'difficulty' => $quiz['difficulty'],
+                'score' => $newScore
+            ]);
+
+        } catch (Throwable $e) {
+            error_log($e->getMessage());
+
+            sendResponse(500, [
+                'message' => 'Could not save your result.'
+            ]);
+        }
+
+        $_SESSION['quiz']['score'] = $newScore;
+        $_SESSION['quiz']['index'] = 4;
+        $_SESSION['quiz']['completed'] = true;
+
+        sendResponse(200, [
+            'completed' => true,
+            'correct' => $correct,
+            'expired' => $expired,
+            'score' => $newScore,
+            'total' => 4,
+            'passed' => $newScore >= 3
+        ]);
+    }
+
+    // Move to the next question.
+    $_SESSION['quiz']['score'] = $newScore;
+    $_SESSION['quiz']['index'] = $nextIndex;
+    $_SESSION['quiz']['deadline'] = microtime(true) + 45;
+
+    sendResponse(200, [
+        'completed' => false,
+        'correct' => $correct,
+        'expired' => $expired,
+        'score' => $newScore,
+        'question' => currentQuestion(
+            $_SESSION['quiz'],
+            $questions
+        )
+    ]);
+}
+
+// GET FINAL RESULT
+if ($action === 'result' && $method === 'GET') {
+
+    $quiz = $_SESSION['quiz'] ?? null;
+
+    if (!$quiz || !$quiz['completed']) {
+        sendResponse(404, [
+            'message' => 'No completed quiz found.'
+        ]);
+    }
+
+    sendResponse(200, [
+        'difficulty' => $quiz['difficulty'],
+        'score' => $quiz['score'],
+        'total' => 4,
+        'passed' => $quiz['score'] >= 3
+    ]);
+}
+
+sendResponse(404, ['message' => 'Unknown quiz action.']);

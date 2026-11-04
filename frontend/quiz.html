@@ -1,0 +1,53 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>Play Quiz - Book Quiz Champ</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+    <main class="container quiz-container">
+        <h1>Book Quiz Champ</h1>
+
+        <section id="quizSection">
+            <div class="quiz-info">
+                <strong id="level">IT Quiz</strong>
+                <strong id="timer">00:45</strong>
+            </div>
+
+            <p id="progress">Question 1 of 4</p>
+
+            <h2 id="questionText">Loading question...</h2>
+
+            <div id="options" class="answer-options"></div>
+
+            <button id="submitAnswer" type="button" disabled>
+                Submit Answer
+            </button>
+        </section>
+
+        <section id="resultSection" hidden>
+            <h2>Quiz Completed!</h2>
+            <h3 id="finalScore"></h3>
+            <p id="resultMessage"></p>
+
+            <a href="dashboard.php" class="quiz-link">
+                Back to Dashboard
+            </a>
+        </section>
+
+        <p id="message" role="status" aria-live="polite"></p>
+
+        <a href="dashboard.php" class="back-link">
+            Back to Dashboard
+        </a>
+    </main>
+
+    <script src="js/quiz.js"></script>
+</body>
+</html>
