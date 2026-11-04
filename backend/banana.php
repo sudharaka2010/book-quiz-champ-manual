@@ -11,6 +11,10 @@ header('Cache-Control: no-store');
 function respond(int $status, array $data): void
 {
     global $pdo;
+    if (isset($_SESSION['quiz']['deadline']) && empty($_SESSION['quiz']['completed'])) {
+        $data['seconds_left'] = quizSecondsLeft($_SESSION['quiz']);
+        $data['paused'] = isset($_SESSION['quiz']['paused_at']);
+    }
     if (isset($pdo) && $pdo->inTransaction()) {
         try {
             if ($status < 400) saveQuizProgress($pdo);
@@ -76,6 +80,9 @@ $quiz = $_SESSION['quiz'] ?? null;
 if (!$quiz || $quiz['completed']) {
     respond(403, ['message' => 'Start an IT quiz question first.']);
 }
+if (isset($quiz['paused_at'])) {
+    respond(409, ['message' => 'Resume the quiz before using Banana hints.']);
+}
 $questions = require __DIR__ . '/questions.php';
 $item = $questions[$quiz['difficulty']][$quiz['index']];
 if (!is_int($data->question_id ?? null) || $data->question_id !== $item['id']) {
@@ -95,10 +102,14 @@ if ($action === 'get') {
         respond(200, ['hint' => $item['hint'], 'message' => 'Hint already unlocked.']);
     }
     if (isset($_SESSION['banana'])) {
-        if ($_SESSION['banana']['attempted']) {
-            respond(409, ['message' => 'You have already attempted this puzzle.']);
+        // Older saved puzzles receive a token when opened again.
+        if (empty($_SESSION['banana']['submission_token'])) {
+            $_SESSION['banana']['submission_token'] = bin2hex(random_bytes(16));
         }
-        respond(200, ['question' => $_SESSION['banana']['question']]);
+        respond(200, [
+            'question' => $_SESSION['banana']['question'],
+            'submission_token' => $_SESSION['banana']['submission_token']
+        ]);
     }
     if (!function_exists('curl_init')) {
         respond(503, ['message' => 'Banana API is unavailable. Continue the IT quiz.']);
@@ -166,12 +177,14 @@ if ($action === 'get') {
         'question_id' => $item['id'],
         'question' => $puzzle['question'],
         'solution' => $puzzle['solution'],
+        'submission_token' => bin2hex(random_bytes(16)),
         'attempted' => false
     ];
 
     // Send only the picture to JavaScript.
     respond(200, [
         'question' => $puzzle['question'],
+        'submission_token' => $_SESSION['banana']['submission_token'],
         'message' => 'Solve the Banana puzzle.'
     ]);
 }
@@ -185,9 +198,9 @@ if ($action === 'check') {
         ]);
     }
 
-    if ($_SESSION['banana']['attempted']) {
+    if (!empty($_SESSION['quiz']['hint_unlocked'])) {
         respond(409, [
-            'message' => 'Challenge already attempted.'
+            'message' => 'Hint already unlocked. No additional Banana points awarded.'
         ]);
     }
 
@@ -199,21 +212,43 @@ if ($action === 'check') {
         ]);
     }
 
+    $submissionToken = $data->submission_token ?? '';
+    $expectedToken = $_SESSION['banana']['submission_token'] ?? '';
+    if (!is_string($submissionToken) || $expectedToken === '' || !hash_equals($expectedToken, $submissionToken)) {
+        respond(409, [
+            'message' => 'This submission is no longer current. No additional time deducted. Open the puzzle or submit a new attempt.',
+            'submission_token' => $expectedToken
+        ]);
+    }
+
     $correct = $answer === $_SESSION['banana']['solution'];
 
-    // Only one attempt is allowed.
-    $_SESSION['banana']['attempted'] = true;
-
     if ($correct) {
+        // The player lock is held until respond() saves progress and commits.
+        // Reward and unlocked hint either both persist or both roll back.
+        try {
+            $stmt = $pdo->prepare('INSERT INTO banana_rewards (user_id, points)
+                VALUES (:user_id, 10)');
+            $stmt->execute(['user_id' => $_SESSION['player_id']]);
+        } catch (Throwable $e) {
+            respond(503, ['message' => 'Could not save Banana points. Please try again.']);
+        }
+        $_SESSION['banana']['attempted'] = true;
         $_SESSION['quiz']['hint_unlocked'] = true;
+    } else {
+        // Incorrect answers can be retried while the IT question is active.
+        $_SESSION['banana']['attempted'] = false;
+        $_SESSION['quiz']['deadline'] -= 10;
+        $_SESSION['banana']['submission_token'] = bin2hex(random_bytes(16));
     }
 
     respond(200, [
         'hint' => $correct ? $item['hint'] : null,
         'correct' => $correct,
+        'submission_token' => $_SESSION['banana']['submission_token'],
         'message' => $correct
-            ? 'Correct! Your IT hint is unlocked.'
-            : 'Incorrect answer. Continue the IT question without a hint.'
+            ? 'Correct! Hint unlocked and 10 Banana points earned.'
+            : 'Incorrect Banana answer — 10 seconds deducted.'
     ]);
 }
 

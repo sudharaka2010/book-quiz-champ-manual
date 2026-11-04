@@ -209,3 +209,18 @@ button:disabled {
 .achievement-list { display: flex; flex-wrap: wrap; gap: 8px; }
 .achievement { border: 1px solid #cbd5da; border-radius: 5px; padding: 6px 9px; font-size: 14px; }
 .achievement.earned { color: #23723b; background: #f1f8f3; border-color: #23723b; }
+
+.quiz-feedback {
+    padding: 9px 12px;
+    margin: 10px 0;
+    border: 1px solid #cbd5da;
+    border-radius: 5px;
+    font-size: 14px;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
+.quiz-feedback.error { color: #a52222; border-color: #e5a1a1; background: #fff2f2; }
+.quiz-feedback.success { color: #23723b; border-color: #a4cdb0; background: #f1f8f3; }
+
+button.quiz-secondary, .quiz-link.quiz-secondary { background: white; color: #205062; border: 1px solid #205062; }
+button.quiz-secondary:hover, .quiz-link.quiz-secondary:hover { background: #f3f6f8; }
