@@ -38,6 +38,11 @@ function isLoggedIn(): bool
         ($_SESSION['email_verified'] ?? false) === true;
 }
 
+function quizSecondsLeft(array $quiz): float
+{
+    return max(0, $quiz['deadline'] - ($quiz['paused_at'] ?? microtime(true)));
+}
+
 // Serialize quiz requests across sessions for the same player, including Banana.
 function loadQuizProgress(PDO $pdo): void
 {
@@ -52,7 +57,9 @@ function loadQuizProgress(PDO $pdo): void
         if (empty($_SESSION['quiz']['completed'])) unset($_SESSION['quiz']);
         return;
     }
-    if (!in_array($row['difficulty'], ['easy', 'medium', 'hard'], true) ||
+    if (!array_key_exists('paused_at', $row) ||
+        ($row['paused_at'] !== null && !is_finite((float) $row['paused_at'])) ||
+        !in_array($row['difficulty'], ['easy', 'medium', 'hard'], true) ||
         $row['question_index'] < 0 || $row['question_index'] > 3 ||
         $row['score'] < 0 || $row['score'] > $row['question_index'] ||
         !is_finite((float) $row['deadline'])) {
@@ -61,7 +68,8 @@ function loadQuizProgress(PDO $pdo): void
     $_SESSION['quiz'] = [
         'difficulty' => $row['difficulty'], 'index' => (int) $row['question_index'],
         'score' => (int) $row['score'], 'deadline' => (float) $row['deadline'],
-        'hint_unlocked' => $row['hint_unlocked'] === true, 'completed' => false
+        'hint_unlocked' => $row['hint_unlocked'] === true, 'completed' => false,
+        'paused_at' => $row['paused_at'] === null ? null : (float) $row['paused_at']
     ];
     if ($row['banana_state'] !== null) {
         $banana = json_decode($row['banana_state'], true, 512, JSON_THROW_ON_ERROR);
@@ -83,16 +91,17 @@ function saveQuizProgress(PDO $pdo): void
         $stmt->execute(['id' => $_SESSION['player_id']]);
     } else {
         $stmt = $pdo->prepare('INSERT INTO quiz_progress
-            (user_id, difficulty, question_index, score, deadline, hint_unlocked, banana_state)
-            VALUES (:id, :difficulty, :position, :score, :deadline, :hint, :banana)
+            (user_id, difficulty, question_index, score, deadline, paused_at, hint_unlocked, banana_state)
+            VALUES (:id, :difficulty, :position, :score, :deadline, :paused, :hint, :banana)
             ON CONFLICT (user_id) DO UPDATE SET difficulty = EXCLUDED.difficulty,
             question_index = EXCLUDED.question_index, score = EXCLUDED.score,
-            deadline = EXCLUDED.deadline, hint_unlocked = EXCLUDED.hint_unlocked,
+            deadline = EXCLUDED.deadline, paused_at = EXCLUDED.paused_at, hint_unlocked = EXCLUDED.hint_unlocked,
             banana_state = EXCLUDED.banana_state, updated_at = CURRENT_TIMESTAMP');
         $stmt->execute([
             'id' => $_SESSION['player_id'], 'difficulty' => $quiz['difficulty'],
             'position' => $quiz['index'], 'score' => $quiz['score'],
             'deadline' => $quiz['deadline'], 'hint' => !empty($quiz['hint_unlocked']) ? 'true' : 'false',
+            'paused' => $quiz['paused_at'] ?? null,
             'banana' => isset($_SESSION['banana']) ? json_encode($_SESSION['banana'], JSON_THROW_ON_ERROR) : null
         ]);
     }

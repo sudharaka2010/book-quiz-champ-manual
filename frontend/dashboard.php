@@ -28,13 +28,17 @@ try {
         FROM quiz_results WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $stats = $stmt->fetch(PDO::FETCH_ASSOC);
+    $stmt = $pdo->prepare('SELECT COALESCE(SUM(points), 0) FROM banana_rewards WHERE user_id = :id');
+    $stmt->execute(['id' => $_SESSION['player_id']]);
+    $bananaPoints = (int) $stmt->fetchColumn();
     $stmt = $pdo->prepare('SELECT difficulty, score, completed_at FROM quiz_results
         WHERE user_id = :id ORDER BY completed_at DESC, id DESC LIMIT 10');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    $stmt = $pdo->prepare('SELECT difficulty, question_index, deadline FROM quiz_progress WHERE user_id = :id');
+    $stmt = $pdo->prepare('SELECT difficulty, question_index, deadline, paused_at FROM quiz_progress WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $progress = $stmt->fetch(PDO::FETCH_ASSOC);
+    $remainingSeconds = $progress ? (int) ceil(quizSecondsLeft($progress)) : 0;
     $achievements = [
         'First Quiz' => $stats['completed'] > 0,
         'First Pass' => $stats['passed'] > 0,
@@ -79,12 +83,18 @@ try {
             <p><strong><?= $stats['completed'] ? (int) $stats['best'] . '/4' : '—' ?></strong>Best Score</p>
         </section>
 
+        <p><strong>Banana Points:</strong> <?= $bananaPoints ?></p>
+
         <?php if ($progress): ?>
             <section>
                 <h3>Continue Playing</h3>
                 <p><?= escapeDashboard(ucfirst($progress['difficulty'])) ?> &middot; Question <?= (int) $progress['question_index'] + 1 ?> of 4</p>
-                <p>The question timer continues while you are away. An expired question earns no points.</p>
-                <a class="quiz-link" href="quiz.html?difficulty=<?= escapeDashboard($progress['difficulty']) ?>">Resume Quiz</a>
+                <p><strong><?= $progress['paused_at'] !== null ? 'Paused' : 'In progress' ?></strong>
+                    &middot; Time left: <?= sprintf('%02d:%02d', intdiv($remainingSeconds, 60), $remainingSeconds % 60) ?></p>
+                <p><?= $progress['paused_at'] !== null
+                    ? 'Your quiz is paused. Continue from where you stopped.'
+                    : 'The question timer continues while you are away. An expired question earns no points.' ?></p>
+                <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($progress['difficulty']) ?>&amp;resume=1">Resume Quiz</a>
             </section>
         <?php endif; ?>
 

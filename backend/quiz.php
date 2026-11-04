@@ -86,10 +86,8 @@ function currentQuestion(array $quiz, array $questions): array
         'question' => $item['question'],
         'options' => $item['options'],
         'hint' => !empty($quiz['hint_unlocked']) ? $item['hint'] : null,
-        'seconds_left' => max(
-            0,
-            (int) ceil($quiz['deadline'] - microtime(true))
-        )
+        'paused' => isset($quiz['paused_at']),
+        'seconds_left' => quizSecondsLeft($quiz)
     ];
 }
 
@@ -133,6 +131,7 @@ if ($action === 'start' && $method === 'POST') {
         'index' => 0,
         'score' => 0,
         'deadline' => microtime(true) + 45,
+        'paused_at' => null,
         'completed' => false
     ];
 
@@ -167,6 +166,29 @@ if ($action === 'question' && $method === 'GET') {
     ]);
 }
 
+// Pause/resume only the current player's active question. Browser time is ignored.
+if (in_array($action, ['pause', 'resume'], true) && $method === 'POST') {
+    $data = readJson();
+    $quiz = $_SESSION['quiz'] ?? null;
+    if (!$quiz || $quiz['completed']) {
+        sendResponse(409, ['message' => 'No unfinished quiz to pause or resume.']);
+    }
+    if (($data->question_id ?? null) !== $questions[$quiz['difficulty']][$quiz['index']]['id']) {
+        sendResponse(409, ['message' => 'This is not the current question.']);
+    }
+    $now = microtime(true);
+    if ($action === 'pause' && !isset($quiz['paused_at'])) {
+        if ($quiz['deadline'] <= $now) {
+            sendResponse(409, ['message' => 'Time is up.', 'question' => currentQuestion($quiz, $questions)]);
+        }
+        $_SESSION['quiz']['paused_at'] = $now;
+    } elseif ($action === 'resume' && isset($quiz['paused_at'])) {
+        $_SESSION['quiz']['deadline'] += max(0, $now - $quiz['paused_at']);
+        $_SESSION['quiz']['paused_at'] = null;
+    }
+    sendResponse(200, ['question' => currentQuestion($_SESSION['quiz'], $questions)]);
+}
+
 // SUBMIT ANSWER
 if ($action === 'answer' && $method === 'POST') {
 
@@ -180,6 +202,11 @@ if ($action === 'answer' && $method === 'POST') {
         sendResponse(409, [
             'message' => 'This quiz is already completed.'
         ]);
+    }
+
+    if (isset($quiz['paused_at'])) {
+        sendResponse(409, ['message' => 'Resume the quiz before answering.',
+            'question' => currentQuestion($quiz, $questions)]);
     }
 
     $data = readJson();
