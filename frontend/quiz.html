@@ -9,35 +9,36 @@
     <title>Play Quiz - Book Quiz Champ</title>
     <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="quiz-page">
 
     <main class="container quiz-container">
-        <h1>Book Quiz Champ</h1>
+        <h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
 
         <section id="quizSection">
             <div class="quiz-info">
-                <strong id="level">IT Quiz</strong>
+                <div class="quiz-details">
+                    <strong id="level">IT Quiz</strong>
+                    <p id="progress">Question 1 of 4</p>
+                </div>
                 <strong id="timer">00:45</strong>
             </div>
-
-            <p id="progress">Question 1 of 4</p>
-            <p>Progress saves automatically. Back to Dashboard pauses and saves your remaining time, even after logout. Refreshing a running quiz keeps its timer running.</p>
 
             <h2 id="questionText">Loading question...</h2>
             <p id="hintText" role="status" aria-live="polite"></p>
 
             <div id="options" class="answer-options"></div>
 
-            <button id="submitAnswer" type="button" disabled>
-                Submit Answer
-            </button>
+            <div class="quiz-actions">
+                <button id="submitAnswer" type="button" disabled>Submit Answer</button>
+                <button id="hintButton" type="button" disabled>Get Hint</button>
+                <button id="pauseQuiz" type="button" class="quiz-secondary" disabled>Pause Quiz</button>
+            </div>
             <p id="answerFeedback" role="status" aria-live="polite" hidden></p>
-            <button id="hintButton" type="button" disabled>Get Hint</button>
-            <button id="pauseQuiz" type="button" class="quiz-secondary" disabled>Pause Quiz</button>
             <p id="pauseStatus" role="status" aria-live="polite" hidden></p>
+            <p class="quiz-save-note">Progress saves automatically. Back to Dashboard pauses your quiz.</p>
             <section id="bananaSection" hidden>
                 <h3>Solve a Banana puzzle to unlock a hint</h3>
-                <p>The IT question timer continues running.</p>
+                <p>Solve this optional puzzle to unlock a hint.</p>
                 <img id="bananaImage" alt="Banana maths puzzle with a missing number">
                 <form id="bananaForm">
                     <label for="bananaAnswer">Missing number (0–9)</label>
