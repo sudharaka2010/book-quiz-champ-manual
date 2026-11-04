@@ -20,6 +20,18 @@ $method = $_SERVER['REQUEST_METHOD'];
 // Send a JSON response to JavaScript.
 function sendResponse(int $status, array $data): void
 {
+    global $pdo;
+    if (isset($pdo) && $pdo->inTransaction()) {
+        try {
+            if ($status < 400) saveQuizProgress($pdo);
+            else $pdo->rollBack();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            unset($_SESSION['quiz'], $_SESSION['banana']);
+            $status = 503;
+            $data = ['message' => 'Could not save quiz progress. Please retry.'];
+        }
+    }
     http_response_code($status);
     echo json_encode($data);
     exit;
@@ -74,16 +86,22 @@ function currentQuestion(array $quiz, array $questions): array
         'question' => $item['question'],
         'options' => $item['options'],
         'hint' => !empty($quiz['hint_unlocked']) ? $item['hint'] : null,
-        'seconds_left' => max(
-            0,
-            (int) ceil($quiz['deadline'] - microtime(true))
-        )
+        'paused' => isset($quiz['paused_at']),
+        'seconds_left' => quizSecondsLeft($quiz)
     ];
 }
 
 // POST requests must include a valid CSRF token.
 if ($method === 'POST') {
     checkQuizCsrf();
+}
+
+try {
+    require __DIR__ . '/config.php';
+    loadQuizProgress($pdo);
+} catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
+    sendResponse(503, ['message' => 'Saved quizzes are unavailable. Check the profile/progress database migration.']);
 }
 
 // START QUIZ
@@ -113,6 +131,7 @@ if ($action === 'start' && $method === 'POST') {
         'index' => 0,
         'score' => 0,
         'deadline' => microtime(true) + 45,
+        'paused_at' => null,
         'completed' => false
     ];
 
@@ -147,6 +166,29 @@ if ($action === 'question' && $method === 'GET') {
     ]);
 }
 
+// Pause/resume only the current player's active question. Browser time is ignored.
+if (in_array($action, ['pause', 'resume'], true) && $method === 'POST') {
+    $data = readJson();
+    $quiz = $_SESSION['quiz'] ?? null;
+    if (!$quiz || $quiz['completed']) {
+        sendResponse(409, ['message' => 'No unfinished quiz to pause or resume.']);
+    }
+    if (($data->question_id ?? null) !== $questions[$quiz['difficulty']][$quiz['index']]['id']) {
+        sendResponse(409, ['message' => 'This is not the current question.']);
+    }
+    $now = microtime(true);
+    if ($action === 'pause' && !isset($quiz['paused_at'])) {
+        if ($quiz['deadline'] <= $now) {
+            sendResponse(409, ['message' => 'Time is up.', 'question' => currentQuestion($quiz, $questions)]);
+        }
+        $_SESSION['quiz']['paused_at'] = $now;
+    } elseif ($action === 'resume' && isset($quiz['paused_at'])) {
+        $_SESSION['quiz']['deadline'] += max(0, $now - $quiz['paused_at']);
+        $_SESSION['quiz']['paused_at'] = null;
+    }
+    sendResponse(200, ['question' => currentQuestion($_SESSION['quiz'], $questions)]);
+}
+
 // SUBMIT ANSWER
 if ($action === 'answer' && $method === 'POST') {
 
@@ -160,6 +202,11 @@ if ($action === 'answer' && $method === 'POST') {
         sendResponse(409, [
             'message' => 'This quiz is already completed.'
         ]);
+    }
+
+    if (isset($quiz['paused_at'])) {
+        sendResponse(409, ['message' => 'Resume the quiz before answering.',
+            'question' => currentQuestion($quiz, $questions)]);
     }
 
     $data = readJson();
@@ -195,8 +242,6 @@ if ($action === 'answer' && $method === 'POST') {
     if ($nextIndex === 4) {
 
         try {
-            require __DIR__ . '/config.php';
-
             $stmt = $pdo->prepare(
                 'INSERT INTO quiz_results
                  (user_id, difficulty, score)

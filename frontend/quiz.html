@@ -21,16 +21,20 @@
             </div>
 
             <p id="progress">Question 1 of 4</p>
+            <p>Progress saves automatically. Back to Dashboard pauses and saves your remaining time, even after logout. Refreshing a running quiz keeps its timer running.</p>
 
             <h2 id="questionText">Loading question...</h2>
+            <p id="hintText" role="status" aria-live="polite"></p>
 
             <div id="options" class="answer-options"></div>
 
             <button id="submitAnswer" type="button" disabled>
                 Submit Answer
             </button>
-            <button id="hintButton" type="button" disabled>Hint</button>
-            <p id="hintText" role="status" aria-live="polite"></p>
+            <p id="answerFeedback" role="status" aria-live="polite" hidden></p>
+            <button id="hintButton" type="button" disabled>Get Hint</button>
+            <button id="pauseQuiz" type="button" class="quiz-secondary" disabled>Pause Quiz</button>
+            <p id="pauseStatus" role="status" aria-live="polite" hidden></p>
             <section id="bananaSection" hidden>
                 <h3>Solve a Banana puzzle to unlock a hint</h3>
                 <p>The IT question timer continues running.</p>
@@ -41,7 +45,7 @@
                     <button id="bananaSubmit" type="submit">Check puzzle answer</button>
                 </form>
             </section>
-            <p id="bananaMessage" role="status" aria-live="polite"></p>
+            <p id="bananaMessage" role="status" aria-live="polite" hidden></p>
         </section>
 
         <section id="resultSection" hidden>
@@ -49,14 +53,14 @@
             <h3 id="finalScore"></h3>
             <p id="resultMessage"></p>
 
-            <a href="dashboard.php" class="quiz-link">
+            <a href="dashboard.php" class="quiz-link dashboard-link">
                 Back to Dashboard
             </a>
         </section>
 
         <p id="message" role="status" aria-live="polite"></p>
 
-        <a href="dashboard.php" class="back-link">
+        <a href="dashboard.php" class="back-link dashboard-link">
             Back to Dashboard
         </a>
     </main>
