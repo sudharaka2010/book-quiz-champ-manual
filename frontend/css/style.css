@@ -37,7 +37,7 @@ input {
     border-radius: 5px;
 }
 
-button {
+button, .quiz-link {
     width: 100%;
     padding: 12px;
     margin-top: 20px;
@@ -48,7 +48,7 @@ button {
     cursor: pointer;
 }
 
-button:hover {
+button:hover, .quiz-link:hover {
     background: #163d4d;
 }
 
@@ -62,11 +62,21 @@ button:hover {
     gap: 10px;
 }
 
-.difficulty-options button:disabled {
-    background: #aeb8bf;
-    cursor: not-allowed;
+.quiz-link {
+    display: block;
+    text-align: center;
+    text-decoration: none;
 }
 
 #message {
     min-height: 20px;
 }
+
+.quiz-container { max-width: 600px; }
+.quiz-info { display: flex; justify-content: space-between; gap: 10px; }
+.answer-option { margin-top: 10px; text-align: left; }
+.answer-option.selected { outline: 3px solid #bc8b22; }
+button:disabled { opacity: 0.65; cursor: not-allowed; }
+#bananaImage { display: block; max-width: 100%; height: auto; }
+#hintText, #bananaMessage { overflow-wrap: anywhere; }
+[hidden] { display: none !important; }
