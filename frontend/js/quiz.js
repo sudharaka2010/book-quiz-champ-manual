@@ -342,9 +342,6 @@ async function startQuiz() {
             // An unfinished quiz already exists: resume it.
             const result = await api("question");
             showQuestion(result.question);
-            message.textContent = result.question.paused
-                ? "Your saved quiz is paused. Click Resume Quiz to continue."
-                : "Your previous quiz was resumed.";
         }
 
     } catch (error) {

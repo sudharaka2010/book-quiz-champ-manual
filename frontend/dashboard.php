@@ -32,7 +32,7 @@ try {
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $bananaPoints = (int) $stmt->fetchColumn();
     $stmt = $pdo->prepare('SELECT difficulty, score, completed_at FROM quiz_results
-        WHERE user_id = :id ORDER BY completed_at DESC, id DESC LIMIT 10');
+        WHERE user_id = :id ORDER BY completed_at DESC, id DESC LIMIT 3');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $stmt = $pdo->prepare('SELECT difficulty, question_index, deadline, paused_at FROM quiz_progress WHERE user_id = :id');
@@ -64,82 +64,81 @@ try {
 <body>
 
     <main class="container dashboard-container">
-        <h1>Book Quiz Champ</h1>
+        <header class="dashboard-header">
+            <h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
+            <button id="logoutButton" type="button">Logout</button>
+        </header>
+        <h2 class="visually-hidden">Player Dashboard</h2>
 
-        <h2>Welcome,
-            <?= $name ?>!
-        </h2>
-
-        <?php if ($player['profile_image']): ?>
-            <img class="profile-avatar" src="../backend/profile.php?action=image" alt="Your profile picture">
-        <?php else: ?>
-            <div class="profile-avatar default-avatar" role="img" aria-label="Default avatar">&#128100;</div>
-        <?php endif; ?>
-        <p class="profile-summary"><?= escapeDashboard(playerDisplayId((int) $player['id'])) ?> &middot; <a href="profile.php">Edit Profile</a></p>
+        <section class="dashboard-player" aria-label="Player profile">
+            <?php if ($player['profile_image']): ?>
+                <img class="profile-avatar" src="../backend/profile.php?action=image" alt="Your profile picture">
+            <?php else: ?>
+                <div class="profile-avatar default-avatar" role="img" aria-label="Default avatar">&#128100;</div>
+            <?php endif; ?>
+            <div>
+                <h2>Welcome, <?= $name ?>!</h2>
+                <p class="profile-summary"><?= escapeDashboard(playerDisplayId((int) $player['id'])) ?> &middot; <a href="profile.php">Edit Profile</a></p>
+            </div>
+        </section>
 
         <section class="player-stats" aria-label="Quiz statistics">
             <p><strong><?= (int) $stats['completed'] ?></strong>Completed</p>
             <p><strong><?= (int) $stats['passed'] ?></strong>Passed</p>
-            <p><strong><?= $stats['completed'] ? (int) $stats['best'] . '/4' : '—' ?></strong>Best Score</p>
+            <p><strong><?= $stats['completed'] ? (int) $stats['best'] . '/4' : '&#8212;' ?></strong>Best Score</p>
+            <p><strong><?= $bananaPoints ?></strong>Banana Points</p>
         </section>
 
-        <p><strong>Banana Points:</strong> <?= $bananaPoints ?></p>
-
-        <?php if ($progress): ?>
-            <section>
-                <h3>Continue Playing</h3>
-                <p><?= escapeDashboard(ucfirst($progress['difficulty'])) ?> &middot; Question <?= (int) $progress['question_index'] + 1 ?> of 4</p>
-                <p><strong><?= $progress['paused_at'] !== null ? 'Paused' : 'In progress' ?></strong>
-                    &middot; Time left: <?= sprintf('%02d:%02d', intdiv($remainingSeconds, 60), $remainingSeconds % 60) ?></p>
-                <p><?= $progress['paused_at'] !== null
-                    ? 'Your quiz is paused. Continue from where you stopped.'
-                    : 'The question timer continues while you are away. An expired question earns no points.' ?></p>
-                <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($progress['difficulty']) ?>&amp;resume=1">Resume Quiz</a>
-            </section>
-        <?php endif; ?>
-
-        <h3>IT Quiz Book</h3>
-        <p>Choose your difficulty to start playing.</p>
-
-
-        <section class="difficulty-options">
-            <a class="quiz-link" href="quiz.html?difficulty=easy">Easy</a>
-            <a class="quiz-link" href="quiz.html?difficulty=medium">Medium</a>
-            <a class="quiz-link" href="quiz.html?difficulty=hard">Hard</a>
-        </section>
-
-        <section>
-            <h3>Recent Quiz Results</h3>
-            <?php if (!$results): ?><p>No completed quizzes yet.</p><?php else: ?>
-                <div class="results-scroll">
-                    <table class="results-table">
-                        <thead><tr><th>Level</th><th>Score</th><th>Result</th><th>Completed</th></tr></thead>
-                        <tbody><?php foreach ($results as $result): ?>
-                            <tr>
-                                <td><?= escapeDashboard(ucfirst($result['difficulty'])) ?></td>
-                                <td><?= (int) $result['score'] ?>/4</td>
-                                <td><?= $result['score'] >= 3 ? 'Passed' : 'Not Passed' ?></td>
-                                <td><?= escapeDashboard(date('d M Y H:i', strtotime($result['completed_at']))) ?></td>
-                            </tr>
-                        <?php endforeach; ?></tbody>
-                    </table>
-                </div>
-            <?php endif; ?>
-        </section>
-        <section>
-            <h3>Achievements</h3>
-            <p>Complete one quiz, pass one quiz, score 4/4, or pass all three levels.</p>
-            <div class="achievement-list">
-                <?php foreach ($achievements as $label => $earned): ?>
-                    <span class="achievement <?= $earned ? 'earned' : '' ?>"><?= $earned ? '✓ ' : '' ?><?= escapeDashboard($label) ?><?= $earned ? '' : ' (locked)' ?></span>
-                <?php endforeach; ?>
+        <div class="dashboard-columns">
+            <div class="dashboard-gameplay">
+                <section class="dashboard-panel">
+                    <h3>Continue Playing</h3>
+                    <?php if ($progress): ?>
+                        <p><?= escapeDashboard(ucfirst($progress['difficulty'])) ?> &middot; Question <?= (int) $progress['question_index'] + 1 ?> of 4</p>
+                        <p><strong><?= $progress['paused_at'] !== null ? 'Paused' : 'In progress' ?></strong>
+                            &middot; <?= sprintf('%02d:%02d', intdiv($remainingSeconds, 60), $remainingSeconds % 60) ?> remaining</p>
+                        <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($progress['difficulty']) ?>&amp;resume=1">Resume Quiz</a>
+                    <?php else: ?>
+                        <p>No unfinished quiz. Choose a difficulty to start playing.</p>
+                    <?php endif; ?>
+                </section>
+                <section class="dashboard-panel">
+                    <h3>IT Quiz Book</h3>
+                    <p>Choose your difficulty to start playing.</p>
+                    <div class="difficulty-options">
+                        <a class="quiz-link" href="quiz.html?difficulty=easy">Easy</a>
+                        <a class="quiz-link" href="quiz.html?difficulty=medium">Medium</a>
+                        <a class="quiz-link" href="quiz.html?difficulty=hard">Hard</a>
+                    </div>
+                </section>
             </div>
-        </section>
 
-        <button id="logoutButton" type="button">
-            Logout
-        </button>
-
+            <div class="dashboard-overview">
+                <section class="dashboard-panel">
+                    <h3>Recent Results</h3>
+                    <?php if (!$results): ?><p>No completed quizzes yet.</p><?php else: ?>
+                        <table class="results-table">
+                            <thead><tr><th scope="col">Level</th><th scope="col">Score</th><th scope="col">Result</th></tr></thead>
+                            <tbody><?php foreach ($results as $result): ?>
+                                <tr>
+                                    <td><?= escapeDashboard(ucfirst($result['difficulty'])) ?></td>
+                                    <td><?= (int) $result['score'] ?>/4</td>
+                                    <td><?= $result['score'] >= 3 ? 'Passed' : 'Not Passed' ?></td>
+                                </tr>
+                            <?php endforeach; ?></tbody>
+                        </table>
+                    <?php endif; ?>
+                </section>
+                <section class="dashboard-panel">
+                    <h3>Achievements</h3>
+                    <div class="achievement-list">
+                        <?php foreach ($achievements as $label => $earned): ?>
+                            <span class="achievement <?= $earned ? 'earned' : '' ?>"><?= $earned ? '&#10003; ' : '' ?><?= escapeDashboard($label) ?><?= $earned ? '' : ' (locked)' ?></span>
+                        <?php endforeach; ?>
+                    </div>
+                </section>
+            </div>
+        </div>
         <p id="message" role="status" aria-live="polite"></p>
     </main>
 
