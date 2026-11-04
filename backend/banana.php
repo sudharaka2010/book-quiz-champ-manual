@@ -10,6 +10,18 @@ header('Cache-Control: no-store');
 
 function respond(int $status, array $data): void
 {
+    global $pdo;
+    if (isset($pdo) && $pdo->inTransaction()) {
+        try {
+            if ($status < 400) saveQuizProgress($pdo);
+            else $pdo->rollBack();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            unset($_SESSION['quiz'], $_SESSION['banana']);
+            $status = 503;
+            $data = ['message' => 'Could not save puzzle progress. Please retry.'];
+        }
+    }
     http_response_code($status);
     echo json_encode($data);
     exit;
@@ -50,6 +62,14 @@ if (!is_object($data)) {
 }
 
 $action = $_GET['action'] ?? '';
+
+try {
+    require __DIR__ . '/config.php';
+    loadQuizProgress($pdo);
+} catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
+    respond(503, ['message' => 'Saved quizzes are unavailable. Check the profile/progress database migration.']);
+}
 
 // Bind every challenge to the active, unexpired IT question.
 $quiz = $_SESSION['quiz'] ?? null;
