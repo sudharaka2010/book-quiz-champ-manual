@@ -375,6 +375,45 @@ button:disabled {
 .achievement { border: 1px solid var(--card-border); border-radius: 10px; padding: 6px 9px; font-size: 14px; }
 .achievement.earned { color: var(--purple); background: #f2edf9; border-color: var(--purple); }
 
+/* Read-only player rankings share the dashboard's card and avatar styles. */
+.leaderboard-container { max-width: 1080px; padding: 20px; }
+.leaderboard-container .game-logo { max-width: 130px; }
+.leaderboard-preview { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.leaderboard-preview li { display: grid; grid-template-columns: 22px 36px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--rank-border, var(--card-border)); border-radius: 10px; }
+.leaderboard-preview .profile-avatar, .leaderboard-player .profile-avatar { width: 36px; height: 36px; margin: 0; flex-shrink: 0; }
+.leaderboard-preview .default-avatar, .leaderboard-player .default-avatar { font-size: 22px; }
+.leaderboard-preview small, .leaderboard-player small { display: block; font-size: 12px; font-weight: 400; }
+.leaderboard-preview li > strong:last-child { text-align: right; }
+.rank-1 { background: #fff3d4; --rank-border: #d6b45f; }
+.rank-2 { background: #eef1f4; --rank-border: #bcc6ce; }
+.rank-3 { background: #f7e9dc; --rank-border: #d4ad86; }
+.leaderboard-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
+.leaderboard-filter label { margin: 0; }
+.leaderboard-filter select { min-width: 0; flex: 1 1 160px; padding: 10px; border: 1px solid #bdcec6; border-radius: 10px; font: inherit; color: var(--ink); background: white; }
+.leaderboard-filter button { width: auto; margin: 0; }
+.leaderboard-filter select:focus-visible { outline: 3px solid var(--purple); outline-offset: 3px; }
+.leaderboard-podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 12px; margin-bottom: 18px; }
+.podium-card { padding: 14px; border: 1px solid var(--rank-border, var(--card-border)); border-radius: 12px; text-align: center; }
+.podium-card.rank-1 { border: 2px solid #d6b45f; }
+.podium-card .profile-avatar { width: 64px; height: 64px; margin: 10px auto; }
+.podium-card .default-avatar { font-size: 32px; }
+.podium-card h3 { margin: 6px 0; font-size: 1.05rem; }
+.podium-card p { margin: 4px 0; font-size: 14px; }
+.leaderboard-scroll { max-width: 100%; overflow-x: auto; }
+.leaderboard-scroll:focus-visible { outline: 3px solid var(--purple); outline-offset: 2px; }
+.leaderboard-table { width: 100%; border-collapse: collapse; text-align: left; }
+.leaderboard-table caption { text-align: left; font-weight: 700; padding-bottom: 8px; }
+.leaderboard-table th, .leaderboard-table td { padding: 9px 8px; border-bottom: 1px solid #dce4dd; }
+.leaderboard-table th { background: #edf2ed; }
+.leaderboard-table td:first-child { width: 55px; }
+.leaderboard-table td:last-child { font-variant-numeric: tabular-nums; }
+.leaderboard-player { display: flex; align-items: center; gap: 10px; }
+.leaderboard-player > div { min-width: 0; }
+.current-player { background: #f2edf9; }
+.you-label { color: var(--purple); font-size: 13px; }
+.leaderboard-rules { margin-top: 16px; font-size: 14px; }
+.leaderboard-rules summary { cursor: pointer; font-weight: 600; }
+
 .quiz-feedback {
     padding: 9px 12px;
     margin: 10px 0;
@@ -401,6 +440,8 @@ button.quiz-secondary:not(:disabled):hover, .quiz-link.quiz-secondary:hover, #lo
 
 @media (max-width: 600px) {
     body { padding: 16px; }
+    .leaderboard-podium { grid-template-columns: 1fr; }
+    .leaderboard-table th, .leaderboard-table td { padding: 8px 4px; font-size: 14px; }
     .container { padding: 20px; }
     .player-stats, .dashboard-container .difficulty-options { grid-template-columns: 1fr; }
     .quiz-container .answer-options, .quiz-actions { grid-template-columns: 1fr; grid-auto-rows: auto; }
