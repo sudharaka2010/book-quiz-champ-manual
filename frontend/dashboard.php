@@ -104,12 +104,25 @@ try {
                 </section>
                 <section class="dashboard-panel">
                     <h3>IT Quiz Book</h3>
-                    <p>Choose your difficulty to start playing.</p>
-                    <div class="difficulty-options">
-                        <a class="quiz-link" href="quiz.html?difficulty=easy">Easy</a>
-                        <a class="quiz-link" href="quiz.html?difficulty=medium">Medium</a>
-                        <a class="quiz-link" href="quiz.html?difficulty=hard">Hard</a>
-                    </div>
+                    <p><?= $progress ? 'Finish your current quiz before starting another difficulty.' : 'Choose a difficulty, then click Start Quiz.' ?></p>
+                    <?php if ($progress): ?>
+                        <p>Active difficulty: <strong><?= escapeDashboard(ucfirst($progress['difficulty'])) ?></strong></p>
+                    <?php endif; ?>
+                    <form id="difficultyForm">
+                        <div class="difficulty-options" role="group" aria-label="Quiz difficulty">
+                            <?php foreach (['easy' => 'Easy', 'medium' => 'Medium', 'hard' => 'Hard'] as $value => $label): ?>
+                                <?php $active = $progress && $progress['difficulty'] === $value; ?>
+                                <button type="button" class="quiz-link difficulty-choice" data-difficulty="<?= $value ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label ?><?= $progress ? ($active ? ', active quiz' : ', locked') : '' ?>" <?= $progress ? 'disabled' : '' ?>><span><?= $label ?></span><span class="difficulty-icon" aria-hidden="true"><?= $progress ? ($active ? '&#10003;' : '&#128274;') : '' ?></span></button>
+                            <?php endforeach; ?>
+                        </div>
+                        <?php if (!$progress): ?>
+                            <div class="difficulty-actions">
+                                <button type="button" id="clearDifficulty" class="quiz-secondary" disabled>Clear Selection</button>
+                                <button type="submit" id="startQuizButton" disabled>Start Quiz</button>
+                            </div>
+                            <p id="difficultyStatus" role="status" aria-live="polite"></p>
+                        <?php endif; ?>
+                    </form>
                 </section>
             </div>
 
@@ -143,6 +156,80 @@ try {
     </main>
 
     <script src="js/auth.js"></script>
+    <script>
+        const difficultyForm = document.getElementById('difficultyForm');
+        const difficultyChoices = difficultyForm.querySelectorAll('[data-difficulty]');
+        const startQuizButton = document.getElementById('startQuizButton');
+        const clearDifficulty = document.getElementById('clearDifficulty');
+        const difficultyStatus = document.getElementById('difficultyStatus');
+        let selectedDifficulty = '';
+        let startingQuiz = false;
+
+        function updateDifficultyControls() {
+            difficultyChoices.forEach(button => {
+                const selected = button.dataset.difficulty === selectedDifficulty;
+                const locked = Boolean(selectedDifficulty) && !selected;
+                const label = button.dataset.difficulty[0].toUpperCase() + button.dataset.difficulty.slice(1);
+                button.setAttribute('aria-pressed', String(selected));
+                button.setAttribute('aria-label', label + (selected ? ', selected' : locked ? ', locked' : ''));
+                button.querySelector('.difficulty-icon').textContent = selected ? '\u2713' : locked ? '\uD83D\uDD12' : '';
+                button.disabled = startingQuiz || locked;
+            });
+            startQuizButton.disabled = startingQuiz || !selectedDifficulty;
+            clearDifficulty.disabled = startingQuiz || !selectedDifficulty;
+        }
+
+        if (startQuizButton) {
+            difficultyChoices.forEach(button => button.addEventListener('click', () => {
+                if (startingQuiz || button.disabled || selectedDifficulty) return;
+                selectedDifficulty = button.dataset.difficulty;
+                difficultyStatus.textContent = '';
+                updateDifficultyControls();
+            }));
+            clearDifficulty.addEventListener('click', () => {
+                if (startingQuiz) return;
+                selectedDifficulty = '';
+                difficultyStatus.textContent = '';
+                updateDifficultyControls();
+            });
+            difficultyForm.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (startingQuiz || !selectedDifficulty) return;
+                startingQuiz = true;
+                updateDifficultyControls();
+                difficultyStatus.textContent = 'Starting quiz...';
+                try {
+                    const token = await getCsrfToken();
+                    const response = await fetch('../backend/quiz.php?action=start', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                        body: JSON.stringify({ difficulty: selectedDifficulty })
+                    });
+                    const result = await response.json();
+                    if (response.status === 401) {
+                        window.location.href = 'login.html';
+                        return;
+                    }
+                    if (response.status === 409) {
+                        window.location.reload();
+                        return;
+                    }
+                    if (!response.ok) throw new Error(result.message || 'Could not start the quiz. Please try again.');
+                    window.location.href = 'quiz.html?difficulty=' + result.question.difficulty + '&resume=1';
+                } catch (error) {
+                    difficultyStatus.textContent = error instanceof TypeError || error instanceof SyntaxError
+                        ? 'Could not confirm the quiz start. Refresh the Dashboard and try again.'
+                        : error.message || 'Could not start the quiz. Please try again.';
+                    startingQuiz = false;
+                    updateDifficultyControls();
+                }
+            });
+        }
+        // Refresh restored dashboard pages so saved progress remains authoritative.
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) window.location.reload();
+        });
+    </script>
 </body>
 
 </html>
