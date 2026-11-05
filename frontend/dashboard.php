@@ -1,6 +1,7 @@
 <?php
 
 require __DIR__ . '/../backend/profile.php';
+require_once __DIR__ . '/../backend/leaderboard.php';
 
 startPlayerSession();
 
@@ -66,6 +67,7 @@ try {
         'All Levels' => $stats['passed_levels'] == 3,
         'No Hints Pass' => $stats['no_hints_passes'] > 0
     ];
+    $topPlayers = getLeaderboard($pdo, 'overall_points', 3);
 } catch (Throwable $e) {
     http_response_code(503);
     exit('Dashboard unavailable. Check the database schema and required migration.');
@@ -149,6 +151,24 @@ try {
                         <?php endif; ?>
                     </form>
                 </section>
+                <section class="dashboard-panel">
+                    <h3>&#127942; Top 3 Players</h3>
+                    <?php if (!$topPlayers): ?>
+                        <p>No rankings yet. Complete a quiz or earn Banana points to join!</p>
+                    <?php else: ?>
+                        <ol class="leaderboard-preview">
+                            <?php foreach ($topPlayers as $index => $leader): ?>
+                                <li class="rank-<?= $index + 1 ?>">
+                                    <strong class="leaderboard-rank"><?= $index + 1 ?></strong>
+                                    <?php leaderboardAvatar($leader); ?>
+                                    <div><strong><?= escapeDashboard($leader['name']) ?></strong><small><?= escapeDashboard(playerDisplayId((int) $leader['id'])) ?></small></div>
+                                    <strong><?= (int) $leader['overall_points'] ?><small>points</small></strong>
+                                </li>
+                            <?php endforeach; ?>
+                        </ol>
+                    <?php endif; ?>
+                    <a class="quiz-link" href="leaderboard.php">View Leaderboard</a>
+                </section>
             </div>
 
             <div class="dashboard-overview">
@@ -186,6 +206,7 @@ try {
                         <?php endforeach; ?>
                     </div>
                 </section>
+
             </div>
         </div>
         <p id="message" role="status" aria-live="polite"></p>
