@@ -24,15 +24,24 @@ try {
     $stmt = $pdo->prepare('SELECT COUNT(*) AS completed,
         COUNT(*) FILTER (WHERE score >= 3) AS passed,
         COALESCE(MAX(score), 0) AS best,
-        COUNT(DISTINCT difficulty) FILTER (WHERE score >= 3) AS passed_levels
+        COUNT(DISTINCT difficulty) FILTER (WHERE score >= 3) AS passed_levels,
+        COUNT(*) FILTER (WHERE difficulty = \'easy\') AS easy_completed,
+        COUNT(*) FILTER (WHERE difficulty = \'medium\') AS medium_completed,
+        COUNT(*) FILTER (WHERE difficulty = \'hard\') AS hard_completed
         FROM quiz_results WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $stats = $stmt->fetch(PDO::FETCH_ASSOC);
     $stmt = $pdo->prepare('SELECT COALESCE(SUM(points), 0) FROM banana_rewards WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $bananaPoints = (int) $stmt->fetchColumn();
-    $stmt = $pdo->prepare('SELECT difficulty, score, completed_at FROM quiz_results
-        WHERE user_id = :id ORDER BY completed_at DESC, id DESC LIMIT 3');
+    // The nth completion of each difficulty fills that difficulty in round n.
+    // Format the stored wall-clock timestamp without applying PHP's timezone.
+    $stmt = $pdo->prepare('SELECT difficulty, score, completed_at,
+        ROW_NUMBER() OVER (PARTITION BY difficulty ORDER BY completed_at ASC NULLS LAST, id ASC) AS round_no,
+        TO_CHAR(completed_at, \'DD Mon YYYY\') AS completed_date,
+        TO_CHAR(completed_at, \'FMHH12:MI AM\') AS completed_time
+        FROM quiz_results WHERE user_id = :id
+        ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 3');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $stmt = $pdo->prepare('SELECT difficulty, question_index, deadline, paused_at FROM quiz_progress WHERE user_id = :id');
@@ -129,17 +138,27 @@ try {
             <div class="dashboard-overview">
                 <section class="dashboard-panel">
                     <h3>Recent Results</h3>
+                    <dl class="completion-counts" aria-label="Completed attempts by difficulty">
+                        <?php foreach (['easy' => 'Easy', 'medium' => 'Medium', 'hard' => 'Hard'] as $value => $label): ?>
+                            <div data-difficulty="<?= $value ?>"><dt><?= $label ?>:</dt><dd><?= (int) $stats[$value . '_completed'] ?></dd></div>
+                        <?php endforeach; ?>
+                    </dl>
                     <?php if (!$results): ?><p>No completed quizzes yet.</p><?php else: ?>
+                        <div class="results-scroll" role="region" aria-label="Recent quiz results" tabindex="0">
                         <table class="results-table">
-                            <thead><tr><th scope="col">Level</th><th scope="col">Score</th><th scope="col">Result</th></tr></thead>
+                            <thead><tr><th scope="col">Round</th><th scope="col">Level</th><th scope="col">Score</th><th scope="col">Result</th><th scope="col">Completed</th></tr></thead>
                             <tbody><?php foreach ($results as $result): ?>
                                 <tr>
+                                    <td><?= (int) $result['round_no'] ?></td>
                                     <td><?= escapeDashboard(ucfirst($result['difficulty'])) ?></td>
                                     <td><?= (int) $result['score'] ?>/4</td>
-                                    <td><?= $result['score'] >= 3 ? 'Passed' : 'Not Passed' ?></td>
+                                    <td><span class="result-status <?= $result['score'] >= 3 ? 'passed' : 'not-passed' ?>"><?= $result['score'] >= 3 ? '&#10003; Passed' : '&#10007; Not Passed' ?></span></td>
+                                    <td><?php if ($result['completed_at'] !== null): ?><time datetime="<?= escapeDashboard(str_replace(' ', 'T', $result['completed_at'])) ?>"><?= escapeDashboard($result['completed_date']) ?><br><?= escapeDashboard($result['completed_time']) ?></time><?php else: ?>Not recorded<?php endif; ?></td>
                                 </tr>
                             <?php endforeach; ?></tbody>
                         </table>
+                        </div>
+                        <p class="results-note">Completion times shown as recorded.</p>
                     <?php endif; ?>
                 </section>
                 <section class="dashboard-panel">
