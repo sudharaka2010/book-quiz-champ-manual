@@ -22,21 +22,27 @@ try {
     $player = getPlayerProfile($pdo);
     $name = escapeDashboard($player['name']);
     $stmt = $pdo->prepare('SELECT COUNT(*) AS completed,
-        COUNT(*) FILTER (WHERE score >= 3) AS passed,
+        COUNT(*) FILTER (WHERE score >= 3 OR result_status = \'bonus_passed\') AS passed,
         COALESCE(MAX(score), 0) AS best,
-        COUNT(DISTINCT difficulty) FILTER (WHERE score >= 3) AS passed_levels,
+        COUNT(DISTINCT difficulty) FILTER (WHERE score >= 3 OR result_status = \'bonus_passed\') AS passed_levels,
+        COUNT(*) FILTER (WHERE score >= 3 AND hint_used IS FALSE) AS no_hints_passes,
+        COUNT(*) FILTER (WHERE difficulty = \'easy\' AND (score >= 3 OR result_status = \'bonus_passed\')) AS easy_passed,
+        COUNT(*) FILTER (WHERE difficulty = \'medium\' AND (score >= 3 OR result_status = \'bonus_passed\')) AS medium_passed,
+        COUNT(*) FILTER (WHERE difficulty = \'hard\' AND (score >= 3 OR result_status = \'bonus_passed\')) AS hard_passed,
         COUNT(*) FILTER (WHERE difficulty = \'easy\') AS easy_completed,
         COUNT(*) FILTER (WHERE difficulty = \'medium\') AS medium_completed,
         COUNT(*) FILTER (WHERE difficulty = \'hard\') AS hard_completed
         FROM quiz_results WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $stats = $stmt->fetch(PDO::FETCH_ASSOC);
+    $passedRounds = min((int) $stats['easy_passed'], (int) $stats['medium_passed'], (int) $stats['hard_passed']);
     $stmt = $pdo->prepare('SELECT COALESCE(SUM(points), 0) FROM banana_rewards WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $bananaPoints = (int) $stmt->fetchColumn();
     // The nth completion of each difficulty fills that difficulty in round n.
     // Format the stored wall-clock timestamp without applying PHP's timezone.
     $stmt = $pdo->prepare('SELECT difficulty, score, completed_at,
+        COALESCE(result_status, CASE WHEN score >= 3 THEN \'passed\' ELSE \'not_passed\' END) AS result_status,
         ROW_NUMBER() OVER (PARTITION BY difficulty ORDER BY completed_at ASC NULLS LAST, id ASC) AS round_no,
         TO_CHAR(completed_at, \'DD Mon YYYY\') AS completed_date,
         TO_CHAR(completed_at, \'FMHH12:MI AM\') AS completed_time
@@ -48,15 +54,21 @@ try {
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $progress = $stmt->fetch(PDO::FETCH_ASSOC);
     $remainingSeconds = $progress ? (int) ceil(quizSecondsLeft($progress)) : 0;
+    $stmt = $pdo->prepare("SELECT id, difficulty, bonus_attempts FROM quiz_results
+        WHERE user_id = :id AND result_status = 'bonus_pending' ORDER BY completed_at, id LIMIT 1");
+    $stmt->execute(['id' => $_SESSION['player_id']]);
+    $pendingBonus = $stmt->fetch(PDO::FETCH_ASSOC);
+    $activeDifficulty = $progress['difficulty'] ?? $pendingBonus['difficulty'] ?? null;
     $achievements = [
         'First Quiz' => $stats['completed'] > 0,
         'First Pass' => $stats['passed'] > 0,
         'Perfect Score' => $stats['best'] == 4,
-        'All Levels' => $stats['passed_levels'] == 3
+        'All Levels' => $stats['passed_levels'] == 3,
+        'No Hints Pass' => $stats['no_hints_passes'] > 0
     ];
 } catch (Throwable $e) {
     http_response_code(503);
-    exit('Dashboard unavailable. Apply database/profile_progress.sql in pgAdmin, then reload.');
+    exit('Dashboard unavailable. Check the database schema and required migration.');
 }
 ?>
 
@@ -107,24 +119,28 @@ try {
                         <p><strong><?= $progress['paused_at'] !== null ? 'Paused' : 'In progress' ?></strong>
                             &middot; <?= sprintf('%02d:%02d', intdiv($remainingSeconds, 60), $remainingSeconds % 60) ?> remaining</p>
                         <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($progress['difficulty']) ?>&amp;resume=1">Resume Quiz</a>
+                    <?php elseif ($pendingBonus): ?>
+                        <p><?= escapeDashboard(ucfirst($pendingBonus['difficulty'])) ?> · Score 2/4 · Bonus pending</p>
+                        <p><?= (int) $pendingBonus['bonus_attempts'] ?> of 3 attempts used</p>
+                        <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($pendingBonus['difficulty']) ?>&amp;bonus=<?= (int) $pendingBonus['id'] ?>">Resume Bonus Challenge</a>
                     <?php else: ?>
                         <p>No unfinished quiz. Choose a difficulty to start playing.</p>
                     <?php endif; ?>
                 </section>
                 <section class="dashboard-panel">
                     <h3>IT Quiz Book</h3>
-                    <p><?= $progress ? 'Finish your current quiz before starting another difficulty.' : 'Choose a difficulty, then click Start Quiz.' ?></p>
-                    <?php if ($progress): ?>
-                        <p>Active difficulty: <strong><?= escapeDashboard(ucfirst($progress['difficulty'])) ?></strong></p>
+                    <p><?= $activeDifficulty ? 'Finish your current quiz or bonus before starting another difficulty.' : 'Choose a difficulty, then click Start Quiz.' ?></p>
+                    <?php if ($activeDifficulty): ?>
+                        <p>Active difficulty: <strong><?= escapeDashboard(ucfirst($activeDifficulty)) ?></strong></p>
                     <?php endif; ?>
                     <form id="difficultyForm">
                         <div class="difficulty-options" role="group" aria-label="Quiz difficulty">
                             <?php foreach (['easy' => 'Easy', 'medium' => 'Medium', 'hard' => 'Hard'] as $value => $label): ?>
-                                <?php $active = $progress && $progress['difficulty'] === $value; ?>
-                                <button type="button" class="quiz-link difficulty-choice" data-difficulty="<?= $value ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label ?><?= $progress ? ($active ? ', active quiz' : ', locked') : '' ?>" <?= $progress ? 'disabled' : '' ?>><span><?= $label ?></span><span class="difficulty-icon" aria-hidden="true"><?= $progress ? ($active ? '&#10003;' : '&#128274;') : '' ?></span></button>
+                                <?php $active = $activeDifficulty === $value; ?>
+                                <button type="button" class="quiz-link difficulty-choice" data-difficulty="<?= $value ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label ?><?= $activeDifficulty ? ($active ? ', active quiz' : ', locked') : '' ?>" <?= $activeDifficulty ? 'disabled' : '' ?>><span><?= $label ?></span><span class="difficulty-icon" aria-hidden="true"><?= $activeDifficulty ? ($active ? '&#10003;' : '&#128274;') : '' ?></span></button>
                             <?php endforeach; ?>
                         </div>
-                        <?php if (!$progress): ?>
+                        <?php if (!$activeDifficulty): ?>
                             <div class="difficulty-actions">
                                 <button type="button" id="clearDifficulty" class="quiz-secondary" disabled>Clear Selection</button>
                                 <button type="submit" id="startQuizButton" disabled>Start Quiz</button>
@@ -143,6 +159,7 @@ try {
                             <div data-difficulty="<?= $value ?>"><dt><?= $label ?>:</dt><dd><?= (int) $stats[$value . '_completed'] ?></dd></div>
                         <?php endforeach; ?>
                     </dl>
+                    <p>Passed rounds: <strong><?= $passedRounds ?></strong> · Next round: <?= $passedRounds + 1 ?></p>
                     <?php if (!$results): ?><p>No completed quizzes yet.</p><?php else: ?>
                         <div class="results-scroll" role="region" aria-label="Recent quiz results" tabindex="0">
                         <table class="results-table">
@@ -152,13 +169,13 @@ try {
                                     <td><?= (int) $result['round_no'] ?></td>
                                     <td><?= escapeDashboard(ucfirst($result['difficulty'])) ?></td>
                                     <td><?= (int) $result['score'] ?>/4</td>
-                                    <td><span class="result-status <?= $result['score'] >= 3 ? 'passed' : 'not-passed' ?>"><?= $result['score'] >= 3 ? '&#10003; Passed' : '&#10007; Not Passed' ?></span></td>
+                                    <td><span class="result-status <?= in_array($result['result_status'], ['passed', 'bonus_passed'], true) ? 'passed' : 'not-passed' ?>"><?= escapeDashboard(['passed' => '✓ Passed', 'bonus_passed' => '✓ Bonus Passed', 'bonus_pending' => 'Bonus Pending', 'not_passed' => '✗ Not Passed'][$result['result_status']]) ?></span></td>
                                     <td><?php if ($result['completed_at'] !== null): ?><time datetime="<?= escapeDashboard(str_replace(' ', 'T', $result['completed_at'])) ?>"><?= escapeDashboard($result['completed_date']) ?><br><?= escapeDashboard($result['completed_time']) ?></time><?php else: ?>Not recorded<?php endif; ?></td>
                                 </tr>
                             <?php endforeach; ?></tbody>
                         </table>
                         </div>
-                        <p class="results-note">Completion times shown as recorded.</p>
+                        <p class="results-note">Round labels count attempts. Passed rounds require a pass at all three levels. Times shown as recorded.</p>
                     <?php endif; ?>
                 </section>
                 <section class="dashboard-panel">

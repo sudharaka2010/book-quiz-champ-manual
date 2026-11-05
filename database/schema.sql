@@ -17,7 +17,15 @@ CREATE TABLE IF NOT EXISTS quiz_results (
         CHECK (difficulty IN ('easy', 'medium', 'hard')),
     score INTEGER NOT NULL
         CHECK (score BETWEEN 0 AND 4),
-    completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    result_status TEXT CHECK (result_status IN ('passed', 'bonus_pending', 'bonus_passed', 'not_passed')),
+    bonus_attempts INTEGER NOT NULL DEFAULT 0 CHECK (bonus_attempts BETWEEN 0 AND 3),
+    bonus_state JSONB,
+    hint_used BOOLEAN,
+    CONSTRAINT quiz_results_result_status_score_check CHECK (result_status IS NULL OR
+        (result_status = 'passed' AND score >= 3) OR
+        (result_status IN ('bonus_pending', 'bonus_passed') AND score = 2) OR
+        (result_status = 'not_passed' AND score < 3))
 );
 
 
@@ -37,6 +45,7 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
     deadline DOUBLE PRECISION NOT NULL,
     paused_at DOUBLE PRECISION,
     hint_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
+    hint_used BOOLEAN,
     banana_state JSONB,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -44,3 +53,4 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
 -- The database and book_quiz_app role must already exist.
 -- Run as the table owner in pgAdmin. The application role needs these rights.
 GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_progress TO book_quiz_app;
+GRANT SELECT, INSERT, UPDATE ON quiz_results TO book_quiz_app;

@@ -206,6 +206,13 @@ input[type="file"] { max-width: 100%; font-size: 0.875rem; }
 }
 
 .answer-option.selected:not(:disabled):hover { background: #fff3d4; }
+.quiz-container .answer-option.hint-reveal { background: #fff3d4; border-color: var(--gold); box-shadow: 0 0 12px #f5b83d99; }
+@media (prefers-reduced-motion: no-preference) {
+    .answer-option.hint-reveal { transition: box-shadow 0.15s ease; }
+}
+#bonusSection { border: 1px solid var(--card-border); border-radius: 12px; padding: 14px; margin-top: 16px; }
+#bonusSection h3 { margin-top: 0; }
+#bonusImage { display: block; max-width: min(100%, 520px); height: auto; margin-top: 14px; }
 
 button:disabled {
     opacity: 0.65;
@@ -359,7 +366,7 @@ button:disabled {
 .results-table th:nth-child(5) { width: 33%; }
 .results-table th, .results-table time { white-space: nowrap; }
 .results-table time { display: inline-block; line-height: 1.35; font-variant-numeric: tabular-nums; }
-.result-status { display: inline-block; padding: 2px 5px; border-radius: 6px; white-space: nowrap; }
+.result-status { display: inline-block; padding: 2px 5px; border-radius: 6px; }
 .result-status.passed { color: #23723b; background: #edf7f2; }
 .result-status.not-passed { color: #b42318; background: #fceae7; }
 .dashboard-panel .results-note { margin-bottom: 0; font-size: 0.875rem; }
