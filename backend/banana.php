@@ -31,6 +31,37 @@ function respond(int $status, array $data): void
     exit;
 }
 
+// Both hint and bonus puzzles use the same external service and validation.
+function fetchBananaPuzzle(): array
+{
+    if (!function_exists('curl_init')) {
+        respond(503, ['message' => 'Banana API is unavailable. Please try again.']);
+    }
+    $curl = curl_init('https://marcconrad.com/uob/banana/api.php?out=json');
+    curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT => 10, CURLOPT_FOLLOWLOCATION => false]);
+    $response = curl_exec($curl);
+    $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+    curl_close($curl);
+    if ($response === false || $httpCode !== 200) {
+        respond(503, ['message' => 'Banana API is unavailable. Please try again.']);
+    }
+    $puzzle = json_decode($response, true);
+    if (!is_array($puzzle) || !is_string($puzzle['question'] ?? null)
+        || !is_int($puzzle['solution'] ?? null) || $puzzle['solution'] < 0 || $puzzle['solution'] > 9) {
+        respond(502, ['message' => 'Invalid Banana API response. Please retry.']);
+    }
+    $parts = parse_url($puzzle['question']);
+    if (!$parts || ($parts['scheme'] ?? '') !== 'https' || ($parts['host'] ?? '') !== 'www.sanfoh.com'
+        || !preg_match('~^/uob/banana/data/[a-zA-Z0-9_-]+\\.png$~', $parts['path'] ?? '')
+        || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])
+        || isset($parts['query']) || isset($parts['fragment'])) {
+        respond(502, ['message' => 'Invalid puzzle image URL. Please retry.']);
+    }
+    return ['question' => $puzzle['question'], 'solution' => $puzzle['solution'],
+        'submission_token' => bin2hex(random_bytes(16))];
+}
+
 // Only authenticated players can use the challenge.
 if (!isLoggedIn()) {
     respond(401, ['message' => 'Please log in first.']);
@@ -75,7 +106,55 @@ try {
     respond(503, ['message' => 'Saved quizzes are unavailable. Check the profile/progress database migration.']);
 }
 
-// Bind every challenge to the active, unexpired IT question.
+// Bonus state belongs to a saved 2/4 result, not to the browser session.
+if (in_array($action, ['bonus_get', 'bonus_check'], true)) {
+    if (!is_int($data->result_id ?? null)) respond(422, ['message' => 'Invalid result.']);
+    $stmt = $pdo->prepare('SELECT * FROM quiz_results WHERE id = :result AND user_id = :player FOR UPDATE');
+    $stmt->execute(['result' => $data->result_id, 'player' => $_SESSION['player_id']]);
+    $result = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$result) respond(404, ['message' => 'Result not found.']);
+    if ($result['result_status'] !== 'bonus_pending') {
+        respond(200, publicQuizResult($result));
+    }
+    if ((int) $result['score'] !== 2 || (int) $result['bonus_attempts'] >= 3) {
+        respond(409, ['message' => 'This bonus is not available.']);
+    }
+    $puzzle = $result['bonus_state'] === null ? null : json_decode($result['bonus_state'], true);
+    if ($action === 'bonus_get') {
+        if (!$puzzle) {
+            $puzzle = fetchBananaPuzzle();
+            $stmt = $pdo->prepare('UPDATE quiz_results SET bonus_state = :state WHERE id = :id');
+            $stmt->execute(['state' => json_encode($puzzle), 'id' => $result['id']]);
+        }
+        respond(200, publicQuizResult($result) + ['question' => $puzzle['question'],
+            'submission_token' => $puzzle['submission_token']]);
+    }
+    if (!$puzzle) respond(409, ['message' => 'Start the bonus puzzle first.']);
+    if (!is_int($data->answer ?? null) || $data->answer < 0 || $data->answer > 9) {
+        respond(422, ['message' => 'Enter a number from 0 to 9.']);
+    }
+    if (!is_string($data->submission_token ?? null)
+        || !hash_equals($puzzle['submission_token'], $data->submission_token)) {
+        respond(409, ['message' => 'This attempt was already handled. Reopen the bonus puzzle.']);
+    }
+    $correct = $data->answer === $puzzle['solution'];
+    $result['bonus_attempts'] = (int) $result['bonus_attempts'] + 1;
+    $result['result_status'] = $correct ? 'bonus_passed'
+        : ($result['bonus_attempts'] >= 3 ? 'not_passed' : 'bonus_pending');
+    $puzzle['submission_token'] = bin2hex(random_bytes(16));
+    $stmt = $pdo->prepare('UPDATE quiz_results SET result_status = :status,
+        bonus_attempts = :attempts, bonus_state = :state WHERE id = :id');
+    $stmt->execute(['status' => $result['result_status'], 'attempts' => $result['bonus_attempts'],
+        'state' => $result['result_status'] === 'bonus_pending' ? json_encode($puzzle) : null,
+        'id' => $result['id']]);
+    // Bonus qualification never changes the numeric score or awards hint points.
+    respond(200, publicQuizResult($result) + ['correct' => $correct,
+        'submission_token' => $puzzle['submission_token'],
+        'message' => $correct ? 'Bonus Passed! Your quiz score remains 2/4.'
+            : ($result['bonus_attempts'] >= 3 ? 'Not Passed. Three attempts used.' : 'Incorrect. Try again.')]);
+}
+
+// Bind every hint challenge to the active, unexpired IT question.
 $quiz = $_SESSION['quiz'] ?? null;
 if (!$quiz || $quiz['completed']) {
     respond(403, ['message' => 'Start an IT quiz question first.']);
@@ -111,62 +190,7 @@ if ($action === 'get') {
             'submission_token' => $_SESSION['banana']['submission_token']
         ]);
     }
-    if (!function_exists('curl_init')) {
-        respond(503, ['message' => 'Banana API is unavailable. Continue the IT quiz.']);
-    }
-
-    $url = 'https://marcconrad.com/uob/banana/api.php?out=json';
-
-    $curl = curl_init($url);
-
-    curl_setopt_array($curl, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => 10,
-        CURLOPT_FOLLOWLOCATION => false
-    ]);
-
-    $response = curl_exec($curl);
-    $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-
-    curl_close($curl);
-
-    if ($response === false || $httpCode !== 200) {
-        respond(503, [
-            'message' => 'Banana API is unavailable.'
-        ]);
-    }
-
-    $puzzle = json_decode($response, true);
-
-    if (!is_array($puzzle) ||
-        !isset($puzzle['question'], $puzzle['solution']) ||
-        !is_string($puzzle['question']) ||
-        !is_int($puzzle['solution']) ||
-        $puzzle['solution'] < 0 ||
-        $puzzle['solution'] > 9) {
-        respond(502, [
-            'message' => 'Invalid Banana API response.'
-        ]);
-    }
-
-    // Accept only puzzle images from the expected source.
-    $parts = parse_url($puzzle['question']);
-
-    if (!$parts ||
-        ($parts['scheme'] ?? '') !== 'https' ||
-        ($parts['host'] ?? '') !== 'www.sanfoh.com' ||
-        !preg_match(
-            '~^/uob/banana/data/[a-zA-Z0-9_-]+\.png$~',
-            $parts['path'] ?? ''
-        ) ||
-        isset($parts['user']) || isset($parts['pass']) ||
-        isset($parts['port']) || isset($parts['query']) ||
-        isset($parts['fragment'])) {
-        respond(502, [
-            'message' => 'Invalid puzzle image URL.'
-        ]);
-    }
+    $puzzle = fetchBananaPuzzle();
 
     if (microtime(true) >= $quiz['deadline']) {
         respond(409, ['message' => 'This IT question has expired.']);
@@ -235,6 +259,7 @@ if ($action === 'check') {
         }
         $_SESSION['banana']['attempted'] = true;
         $_SESSION['quiz']['hint_unlocked'] = true;
+        $_SESSION['quiz']['hint_used'] = true;
     } else {
         // Incorrect answers can be retried while the IT question is active.
         $_SESSION['banana']['attempted'] = false;
@@ -244,6 +269,7 @@ if ($action === 'check') {
 
     respond(200, [
         'hint' => $correct ? $item['hint'] : null,
+        'answer_index' => $correct ? $item['answer'] : null,
         'correct' => $correct,
         'submission_token' => $_SESSION['banana']['submission_token'],
         'message' => $correct
