@@ -115,6 +115,10 @@ if ($action === 'start' && $method === 'POST') {
         sendResponse(422, ['message' => 'Invalid difficulty.']);
     }
 
+    if (pendingBonus($pdo)) {
+        sendResponse(409, ['message' => 'Finish your Banana Bonus Challenge first.']);
+    }
+
     // Do not accidentally reset an unfinished quiz.
     if (isset($_SESSION['quiz']) &&
         !($_SESSION['quiz']['completed'] ?? false)) {
@@ -132,6 +136,7 @@ if ($action === 'start' && $method === 'POST') {
         'score' => 0,
         'deadline' => microtime(true) + 45,
         'paused_at' => null,
+        'hint_used' => false,
         'completed' => false
     ];
 
@@ -147,6 +152,10 @@ if ($action === 'start' && $method === 'POST') {
 
 // GET CURRENT QUESTION
 if ($action === 'question' && $method === 'GET') {
+
+    if ($bonus = pendingBonus($pdo)) {
+        sendResponse(200, publicQuizResult($bonus));
+    }
 
     if (!isset($_SESSION['quiz'])) {
         sendResponse(404, ['message' => 'Start a quiz first.']);
@@ -244,15 +253,18 @@ if ($action === 'answer' && $method === 'POST') {
         try {
             $stmt = $pdo->prepare(
                 'INSERT INTO quiz_results
-                 (user_id, difficulty, score)
-                 VALUES (:user_id, :difficulty, :score)'
+                 (user_id, difficulty, score, result_status, hint_used)
+                 VALUES (:user_id, :difficulty, :score, :status, :used) RETURNING *'
             );
 
             $stmt->execute([
                 'user_id' => $_SESSION['player_id'],
                 'difficulty' => $quiz['difficulty'],
-                'score' => $newScore
+                'score' => $newScore,
+                'status' => $newScore >= 3 ? 'passed' : ($newScore === 2 ? 'bonus_pending' : 'not_passed'),
+                'used' => isset($quiz['hint_used']) ? ($quiz['hint_used'] ? 'true' : 'false') : null
             ]);
+            $savedResult = $stmt->fetch(PDO::FETCH_ASSOC);
 
         } catch (Throwable $e) {
             error_log($e->getMessage());
@@ -267,13 +279,9 @@ if ($action === 'answer' && $method === 'POST') {
         $_SESSION['quiz']['completed'] = true;
         unset($_SESSION['banana'], $_SESSION['quiz']['hint_unlocked']);
 
-        sendResponse(200, [
-            'completed' => true,
+        sendResponse(200, publicQuizResult($savedResult) + [
             'correct' => $correct,
-            'expired' => $expired,
-            'score' => $newScore,
-            'total' => 4,
-            'passed' => $newScore >= 3
+            'expired' => $expired
         ]);
     }
 
@@ -297,21 +305,24 @@ if ($action === 'answer' && $method === 'POST') {
 
 // GET FINAL RESULT
 if ($action === 'result' && $method === 'GET') {
-
-    $quiz = $_SESSION['quiz'] ?? null;
-
-    if (!$quiz || !$quiz['completed']) {
+    $resultId = $_GET['result_id'] ?? null;
+    if ($resultId !== null && (!ctype_digit($resultId) || (int) $resultId < 1)) {
+        sendResponse(422, ['message' => 'Invalid result.']);
+    }
+    $stmt = $pdo->prepare('SELECT * FROM quiz_results WHERE user_id = :id'
+        . ($resultId !== null ? ' AND id = :result' : '')
+        . ' ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 1');
+    $args = ['id' => $_SESSION['player_id']];
+    if ($resultId !== null) $args['result'] = (int) $resultId;
+    $stmt->execute($args);
+    $result = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$result) {
         sendResponse(404, [
             'message' => 'No completed quiz found.'
         ]);
     }
 
-    sendResponse(200, [
-        'difficulty' => $quiz['difficulty'],
-        'score' => $quiz['score'],
-        'total' => 4,
-        'passed' => $quiz['score'] >= 3
-    ]);
+    sendResponse(200, publicQuizResult($result));
 }
 
 sendResponse(404, ['message' => 'Unknown quiz action.']);

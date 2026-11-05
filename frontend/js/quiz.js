@@ -31,6 +31,13 @@ let csrfToken = "";
 let timer = null;
 let deadline = 0;
 let busy = false;
+let bonusResultId = null;
+let bonusToken = '';
+let bonusBusy = false;
+const bonusSection = document.getElementById('bonusSection');
+const bonusForm = document.getElementById('bonusForm');
+const bonusMessage = document.getElementById('bonusMessage');
+const startBonusButton = document.getElementById('startBonus');
 
 function showFeedback(element, text = "", kind = "") {
     element.textContent = text;
@@ -54,7 +61,7 @@ function updatePlayControls() {
 function applyQuestionClock(question) {
     clearInterval(timer);
     currentQuestion = question;
-    hintText.textContent = question.hint || "";
+    showFeedback(hintText, question.hint ? 'Hint: ' + question.hint : '', 'success');
     if (question.hint) bananaSection.hidden = true;
     paused = question.paused === true;
     pausedSeconds = Math.max(0, question.seconds_left);
@@ -135,7 +142,7 @@ function showQuestion(question, feedback = "") {
     questionVersion++;
     currentQuestion = question;
     hintBusy = false;
-    hintText.textContent = question.hint || "";
+    showFeedback(hintText, question.hint ? 'Hint: ' + question.hint : '', 'success');
     hintButton.disabled = Boolean(question.hint);
     bananaSection.hidden = true;
     bananaSubmissionToken = "";
@@ -282,10 +289,25 @@ function showResult(result) {
     document.getElementById("finalScore").textContent =
         `${result.score} / ${result.total}`;
 
-    document.getElementById("resultMessage").textContent =
-        result.passed
+    document.getElementById("resultMessage").textContent = result.status === 'bonus_passed'
+        ? 'Bonus Passed! Your score remains 2/4.' : result.bonus_available
+        ? 'Score: 2/4. A Banana Bonus Challenge is available.' : result.passed
             ? "Congratulations! You passed the quiz."
-            : "Good try! You can practise and try again.";
+            : "Not Passed. You can practise and try again.";
+
+    if (bonusResultId !== result.result_id) {
+        bonusToken = '';
+        bonusForm.hidden = true;
+        showFeedback(bonusMessage);
+    }
+    bonusResultId = result.result_id;
+    bonusSection.hidden = !result.bonus_available;
+    document.getElementById('bonusAttempts').textContent = `${result.bonus_attempts} of 3 attempts used`;
+    // Preserve the saved result across refresh without starting a new quiz.
+    params.set('result', String(result.result_id));
+    params.delete('bonus');
+    params.delete('resume');
+    window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
 
     message.textContent = "";
 }
@@ -310,11 +332,21 @@ async function startQuiz() {
     try {
         csrfToken = await getToken();
 
+        const savedResultId = params.get('bonus') || params.get('result');
+        if (savedResultId) {
+            showResult(await api('result&result_id=' + encodeURIComponent(savedResultId)));
+            return;
+        }
+
         if (params.get("resume") === "1") {
             // Consume the dashboard intent so a later refresh cannot unpause a quiz.
             params.delete("resume");
             window.history.replaceState(null, "", window.location.pathname + "?" + params.toString() + window.location.hash);
             const saved = await api("question");
+            if (saved.completed) {
+                showResult(saved);
+                return;
+            }
             showQuestion(saved.question);
             if (saved.question.paused) await setQuizPaused(false);
             return;
@@ -322,6 +354,14 @@ async function startQuiz() {
 
         // Refreshing a finished quiz should show its result, not start again.
         if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+            try {
+                const saved = await api('question');
+                if (saved.completed) showResult(saved);
+                else showQuestion(saved.question);
+                return;
+            } catch (error) {
+                if (![404, 409].includes(error.status)) throw error;
+            }
             try {
                 const result = await api("result");
                 if (result.difficulty === difficulty) {
@@ -341,7 +381,8 @@ async function startQuiz() {
 
             // An unfinished quiz already exists: resume it.
             const result = await api("question");
-            showQuestion(result.question);
+            if (result.completed) showResult(result);
+            else showQuestion(result.question);
         }
 
     } catch (error) {
@@ -367,15 +408,22 @@ async function requestHint(action, details = {}) {
             submission_token: bananaSubmissionToken
         }, "banana");
         // Ignore a response belonging to a question that has already ended.
-        if (version !== questionVersion || busy || Date.now() >= deadline) return;
+        if (version !== questionVersion || busy) return;
         const incorrect = action === "check" && result.correct === false;
         showFeedback(bananaMessage, incorrect
             ? "\u2715 Incorrect Answer\nIncorrect Banana answer — 10 seconds deducted from your timer."
             : result.message || "Enter the missing number.",
             incorrect ? "error" : result.hint ? "success" : "");
         if (result.hint) {
-            hintText.textContent = result.hint;
+            showFeedback(hintText, 'Hint: ' + result.hint, 'success');
             bananaSection.hidden = true;
+            if (result.correct === true && Number.isInteger(result.answer_index)) {
+                const option = optionsBox.children[result.answer_index];
+                if (option) {
+                    option.classList.add('hint-reveal');
+                    setTimeout(() => option.classList.remove('hint-reveal'), 1000);
+                }
+            }
         } else if (result.question) {
             const image = document.getElementById("bananaImage");
             image.src = result.question;
@@ -449,6 +497,44 @@ bananaForm.addEventListener("submit", event => {
 });
 document.getElementById("bananaImage").addEventListener("error", () => {
     showFeedback(bananaMessage, "Puzzle image unavailable. You can continue the IT quiz.", "error");
+});
+
+async function requestBonus(action) {
+    if (bonusBusy || !bonusResultId) return;
+    bonusBusy = true;
+    startBonusButton.disabled = true;
+    document.getElementById('bonusSubmit').disabled = true;
+    showFeedback(bonusMessage, action === 'bonus_get' ? 'Loading bonus puzzle...' : 'Checking bonus answer...');
+    try {
+        const result = await api(action, {
+            result_id: bonusResultId, submission_token: bonusToken,
+            answer: Number(document.getElementById('bonusAnswer').value)
+        }, 'banana');
+        showResult(result);
+        if (result.submission_token) bonusToken = result.submission_token;
+        if (result.question) {
+            document.getElementById('bonusImage').src = result.question;
+            bonusForm.hidden = false;
+            startBonusButton.textContent = 'Reopen Bonus Challenge';
+        }
+        if (result.message) showFeedback(bonusMessage, result.message, result.correct ? 'success' : 'error');
+    } catch (error) {
+        showFeedback(bonusMessage, error.message, 'error');
+        if (error.status === 409) bonusForm.hidden = true;
+    } finally {
+        bonusBusy = false;
+        startBonusButton.disabled = false;
+        document.getElementById('bonusSubmit').disabled = false;
+    }
+}
+startBonusButton.addEventListener('click', () => requestBonus('bonus_get'));
+bonusForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (bonusForm.reportValidity()) requestBonus('bonus_check');
+});
+document.getElementById('bonusImage').addEventListener('error', () => {
+    bonusForm.hidden = true;
+    showFeedback(bonusMessage, 'Puzzle image unavailable. Reopen the challenge; no attempt was used.', 'error');
 });
 
 startQuiz();

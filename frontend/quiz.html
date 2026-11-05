@@ -54,14 +54,25 @@
             <h3 id="finalScore"></h3>
             <p id="resultMessage"></p>
 
-            <a href="dashboard.php" class="quiz-link dashboard-link">
-                Back to Dashboard
-            </a>
+            <section id="bonusSection" hidden>
+                <h3>Banana Bonus Challenge</h3>
+                <p>Almost there! Complete the Banana Bonus Challenge for another chance to pass.</p>
+                <p id="bonusAttempts" role="status"></p>
+                <button id="startBonus" type="button">Start Bonus Challenge</button>
+                <form id="bonusForm" hidden>
+                    <img id="bonusImage" alt="Banana bonus maths puzzle with a missing number">
+                    <label for="bonusAnswer">Missing number (0–9)</label>
+                    <input id="bonusAnswer" type="number" min="0" max="9" step="1" required>
+                    <button id="bonusSubmit" type="submit">Check bonus answer</button>
+                </form>
+                <p id="bonusMessage" role="status" aria-live="polite" hidden></p>
+            </section>
+
         </section>
 
         <p id="message" role="status" aria-live="polite"></p>
 
-        <a href="dashboard.php" class="back-link dashboard-link">
+        <a href="dashboard.php" class="quiz-link dashboard-link">
             Back to Dashboard
         </a>
     </main>
