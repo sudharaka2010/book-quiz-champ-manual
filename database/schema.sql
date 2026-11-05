@@ -35,23 +35,12 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
     question_index INTEGER NOT NULL CHECK (question_index BETWEEN 0 AND 3),
     score INTEGER NOT NULL CHECK (score BETWEEN 0 AND question_index),
     deadline DOUBLE PRECISION NOT NULL,
+    paused_at DOUBLE PRECISION,
     hint_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
     banana_state JSONB,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-BEGIN;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_image VARCHAR(64);
-CREATE TABLE IF NOT EXISTS quiz_progress (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id),
-    difficulty VARCHAR(10) NOT NULL CHECK (difficulty IN ('easy', 'medium', 'hard')),
-    question_index INTEGER NOT NULL CHECK (question_index BETWEEN 0 AND 3),
-    score INTEGER NOT NULL CHECK (score BETWEEN 0 AND question_index),
-    deadline DOUBLE PRECISION NOT NULL,
-    hint_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
-    banana_state JSONB,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
+-- The database and book_quiz_app role must already exist.
 -- Run as the table owner in pgAdmin. The application role needs these rights.
 GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_progress TO book_quiz_app;
-COMMIT;
