@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
     email_verified BOOLEAN NOT NULL DEFAULT FALSE,
     profile_image VARCHAR(64),
     question_history JSONB NOT NULL DEFAULT '{}'::jsonb,
+    current_round INTEGER CHECK (current_round > 0),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -61,3 +62,7 @@ GRANT SELECT, INSERT, UPDATE ON quiz_results TO book_quiz_app;
 -- NULL question_ids preserves the original fixed question order on first load.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS question_history JSONB NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE quiz_progress ADD COLUMN IF NOT EXISTS question_ids JSONB;
+
+-- Manual round advancement: NULL is initialised from unchanged result history
+-- on the player's first dashboard/API visit, preserving an unfinished quiz.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS current_round INTEGER CHECK (current_round > 0);

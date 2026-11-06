@@ -104,6 +104,32 @@ try {
     sendResponse(503, ['message' => 'Saved quizzes are unavailable. Check the profile/progress database migration.']);
 }
 
+// Advance only the displayed round; the player lock serializes duplicate requests.
+if ($action === 'next_round' && $method === 'POST') {
+    $data = readJson();
+    if (!is_int($data->current_round ?? null) || $data->current_round < 1) {
+        sendResponse(422, ['message' => 'Invalid round number.']);
+    }
+    if ((!empty($_SESSION['quiz']) && !$_SESSION['quiz']['completed']) || pendingBonus($pdo)) {
+        sendResponse(409, ['message' => 'Finish your current quiz or Banana Bonus Challenge first.']);
+    }
+    $round = getQuizRoundState($pdo, (int) $_SESSION['player_id']);
+    if ($data->current_round !== $round['current']) {
+        sendResponse(409, ['message' => 'Your round has already changed. Refresh the Dashboard.']);
+    }
+    if (!$round['complete']) {
+        sendResponse(409, ['message' => 'Complete all three difficulties before starting the next round.']);
+    }
+    $stmt = $pdo->prepare('UPDATE users SET current_round = current_round + 1
+        WHERE id = :id AND current_round = :round');
+    $stmt->execute(['id' => $_SESSION['player_id'], 'round' => $round['current']]);
+    if ($stmt->rowCount() !== 1) {
+        sendResponse(409, ['message' => 'Your round has already changed. Refresh the Dashboard.']);
+    }
+    sendResponse(200, ['message' => 'Next round started. Choose a difficulty.',
+        'current_round' => $round['current'] + 1]);
+}
+
 // START QUIZ
 if ($action === 'start' && $method === 'POST') {
 
@@ -125,6 +151,17 @@ if ($action === 'start' && $method === 'POST') {
         sendResponse(409, [
             'message' => 'Finish your current quiz first.'
         ]);
+    }
+
+    // loadQuizProgress holds the player's lock until this request commits.
+    $round = getQuizRoundState($pdo, (int) $_SESSION['player_id']);
+    if ($round['complete']) {
+        sendResponse(409, ['message' => 'Round ' . $round['current']
+            . ' is completed. Click Start Round ' . ($round['current'] + 1) . ' on the Dashboard first.']);
+    }
+    if (in_array($difficulty, $round['completed'], true)) {
+        sendResponse(409, ['message' => ucfirst($difficulty) . ' is already completed in Round '
+            . $round['current'] . '. Complete the remaining difficulties first.']);
     }
 
     // The player lock makes selection, history and progress one atomic update.
