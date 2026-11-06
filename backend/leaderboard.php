@@ -13,7 +13,14 @@ function getLeaderboard(PDO $pdo, string $category = 'overall_points', int $limi
 {
     // Only a whitelisted column name may be used in ORDER BY.
     if (!array_key_exists($category, leaderboardCategories())) $category = 'overall_points';
-    $sql = "WITH result_counts AS (
+    $roundResults = quizRoundResultsSql();
+    $sql = "WITH round_results AS ($roundResults), round_outcomes AS (
+        SELECT user_id, round_no FROM round_results
+        GROUP BY user_id, round_no
+        HAVING COUNT(*) = 3 AND BOOL_AND(resolved_status IN ('passed', 'bonus_passed'))
+    ), round_totals AS (
+        SELECT user_id, COUNT(*) AS passed_rounds FROM round_outcomes GROUP BY user_id
+    ), result_counts AS (
         SELECT user_id, COUNT(*) AS completed,
             COUNT(*) FILTER (WHERE score >= 3) AS normal_passes,
             COUNT(*) FILTER (WHERE result_status = 'bonus_passed') AS bonus_passes,
@@ -32,10 +39,11 @@ function getLeaderboard(PDO $pdo, string $category = 'overall_points', int $limi
             COALESCE(r.normal_passes + r.bonus_passes, 0) AS quiz_passes,
             COALESCE(r.perfect_scores, 0) AS perfect_scores,
             COALESCE(r.no_hints, 0) AS no_hints,
-            LEAST(COALESCE(r.easy_passed, 0), COALESCE(r.medium_passed, 0), COALESCE(r.hard_passed, 0)) AS passed_rounds,
+            COALESCE(rt.passed_rounds, 0) AS passed_rounds,
             COALESCE(b.banana_points, 0) AS banana_points
         FROM users u LEFT JOIN result_counts r ON r.user_id = u.id
         LEFT JOIN reward_totals b ON b.user_id = u.id
+        LEFT JOIN round_totals rt ON rt.user_id = u.id
         WHERE u.email_verified = TRUE AND (COALESCE(r.completed, 0) > 0 OR COALESCE(b.banana_points, 0) > 0)
     ), rankings AS (
         SELECT *, normal_passes * 10 + bonus_passes * 5 + perfect_scores * 5
