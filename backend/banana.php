@@ -163,7 +163,7 @@ if (isset($quiz['paused_at'])) {
     respond(409, ['message' => 'Resume the quiz before using Banana hints.']);
 }
 $questions = require __DIR__ . '/questions.php';
-$item = $questions[$quiz['difficulty']][$quiz['index']];
+$item = selectedQuizQuestion($quiz, $questions);
 if (!is_int($data->question_id ?? null) || $data->question_id !== $item['id']) {
     respond(409, ['message' => 'This is not the current question.']);
 }

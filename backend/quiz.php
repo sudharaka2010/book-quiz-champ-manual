@@ -76,7 +76,7 @@ function checkQuizCsrf(): void
 function currentQuestion(array $quiz, array $questions): array
 {
     $index = $quiz['index'];
-    $item = $questions[$quiz['difficulty']][$index];
+    $item = selectedQuizQuestion($quiz, $questions);
 
     return [
         'id' => $item['id'],
@@ -127,10 +127,33 @@ if ($action === 'start' && $method === 'POST') {
         ]);
     }
 
+    // The player lock makes selection, history and progress one atomic update.
+    $stmt = $pdo->prepare('SELECT question_history FROM users WHERE id = :id');
+    $stmt->execute(['id' => $_SESSION['player_id']]);
+    $history = json_decode($stmt->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+    $levelHistory = $history[$difficulty] ?? [];
+    // Results from before this migration used the original four questions.
+    if (!$levelHistory) {
+        $stmt = $pdo->prepare('SELECT 1 FROM quiz_results WHERE user_id = :id AND difficulty = :difficulty LIMIT 1');
+        $stmt->execute(['id' => $_SESSION['player_id'], 'difficulty' => $difficulty]);
+        if ($stmt->fetchColumn()) {
+            $legacy = ['easy' => [1, 2, 3, 4], 'medium' => [5, 6, 7, 8], 'hard' => [9, 10, 11, 12]];
+            $levelHistory = ['seen' => $legacy[$difficulty], 'previous' => $legacy[$difficulty]];
+        }
+    }
+    $selectedIds = selectQuizQuestions($questions[$difficulty], $levelHistory);
+    $history[$difficulty] = [
+        'seen' => array_values(array_unique(array_merge($levelHistory['seen'] ?? [], $selectedIds))),
+        'previous' => $selectedIds
+    ];
+    $stmt = $pdo->prepare('UPDATE users SET question_history = :history WHERE id = :id');
+    $stmt->execute(['history' => json_encode($history, JSON_THROW_ON_ERROR), 'id' => $_SESSION['player_id']]);
+
     // Reset the Banana challenge when starting a new quiz.
     unset($_SESSION['banana']);
 
     $_SESSION['quiz'] = [
+        'question_ids' => $selectedIds,
         'difficulty' => $difficulty,
         'index' => 0,
         'score' => 0,
@@ -182,7 +205,7 @@ if (in_array($action, ['pause', 'resume'], true) && $method === 'POST') {
     if (!$quiz || $quiz['completed']) {
         sendResponse(409, ['message' => 'No unfinished quiz to pause or resume.']);
     }
-    if (($data->question_id ?? null) !== $questions[$quiz['difficulty']][$quiz['index']]['id']) {
+    if (($data->question_id ?? null) !== selectedQuizQuestion($quiz, $questions)['id']) {
         sendResponse(409, ['message' => 'This is not the current question.']);
     }
     $now = microtime(true);
@@ -222,7 +245,7 @@ if ($action === 'answer' && $method === 'POST') {
     $questionId = $data->question_id ?? null;
     $answer = $data->answer ?? null;
 
-    $item = $questions[$quiz['difficulty']][$quiz['index']];
+    $item = selectedQuizQuestion($quiz, $questions);
 
     // Prevent old or duplicate question submissions.
     if (!is_int($questionId) || $questionId !== $item['id']) {
