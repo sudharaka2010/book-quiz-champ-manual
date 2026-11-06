@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(255) NOT NULL,
     email_verified BOOLEAN NOT NULL DEFAULT FALSE,
     profile_image VARCHAR(64),
+    question_history JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -47,6 +48,7 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
     hint_unlocked BOOLEAN NOT NULL DEFAULT FALSE,
     hint_used BOOLEAN,
     banana_state JSONB,
+    question_ids JSONB,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -54,3 +56,8 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
 -- Run as the table owner in pgAdmin. The application role needs these rights.
 GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_progress TO book_quiz_app;
 GRANT SELECT, INSERT, UPDATE ON quiz_results TO book_quiz_app;
+
+-- Additive migration for an existing book_quiz_champDB (run as table owner).
+-- NULL question_ids preserves the original fixed question order on first load.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS question_history JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE quiz_progress ADD COLUMN IF NOT EXISTS question_ids JSONB;
