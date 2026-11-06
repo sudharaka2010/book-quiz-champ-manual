@@ -64,6 +64,67 @@ function pendingBonus(PDO $pdo): array|false
     return $stmt->fetch(PDO::FETCH_ASSOC);
 }
 
+// Preserve existing labels: the nth attempt at each difficulty belongs to round n.
+// Include pending bonuses in numbering, but only resolved outcomes complete a slot.
+function quizRoundResultsSql(bool $onePlayer = false): string
+{
+    return "SELECT quiz_results.*,
+        COALESCE(result_status, CASE WHEN score >= 3 THEN 'passed' ELSE 'not_passed' END) AS resolved_status,
+        ROW_NUMBER() OVER (PARTITION BY user_id, difficulty ORDER BY completed_at ASC NULLS LAST, id ASC) AS round_no
+        FROM quiz_results" . ($onePlayer ? ' WHERE user_id = :id' : '');
+}
+
+function quizRoundState(array $results, ?int $currentRound = null, bool $unfinishedQuiz = false): array
+{
+    $rounds = [];
+    $occupied = [];
+    foreach ($results as $result) {
+        $occupied[(int) $result['round_no']] = true;
+        if (in_array($result['resolved_status'], ['passed', 'bonus_passed', 'not_passed'], true)) {
+            $rounds[(int) $result['round_no']][$result['difficulty']] = $result['resolved_status'];
+        }
+    }
+    $current = 1;
+    while (count($rounds[$current] ?? []) === 3) $current++;
+    // Existing players keep partial rounds and active quizzes. Otherwise show
+    // the latest completed round until they explicitly choose to advance.
+    if ($currentRound !== null) $current = $currentRound;
+    elseif (!$unfinishedQuiz && !isset($occupied[$current]) && $current > 1) $current--;
+    $completed = 0;
+    $passed = 0;
+    foreach ($rounds as $outcomes) {
+        if (count($outcomes) === 3) {
+            $completed++;
+            if (!in_array('not_passed', $outcomes, true)) $passed++;
+        }
+    }
+    return ['current' => $current, 'completed' => array_keys($rounds[$current] ?? []),
+        'complete' => count($rounds[$current] ?? []) === 3,
+        'completed_rounds' => $completed, 'passed_rounds' => $passed];
+}
+
+function getQuizRoundState(PDO $pdo, int $playerId): array
+{
+    $stmt = $pdo->prepare('SELECT current_round FROM users WHERE id = :id');
+    $stmt->execute(['id' => $playerId]);
+    $savedRound = $stmt->fetchColumn();
+    if ($savedRound === false) throw new RuntimeException('Player not found.');
+    $stmt = $pdo->prepare(quizRoundResultsSql(true));
+    $stmt->execute(['id' => $playerId]);
+    $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    if ($savedRound === null) {
+        $stmt = $pdo->prepare('SELECT 1 FROM quiz_progress WHERE user_id = :id');
+        $stmt->execute(['id' => $playerId]);
+        $initial = quizRoundState($results, null, (bool) $stmt->fetchColumn());
+        // COALESCE prevents a concurrent dashboard read from overwriting a choice.
+        $stmt = $pdo->prepare('UPDATE users SET current_round = COALESCE(current_round, :round)
+            WHERE id = :id RETURNING current_round');
+        $stmt->execute(['round' => $initial['current'], 'id' => $playerId]);
+        $savedRound = $stmt->fetchColumn();
+    }
+    return quizRoundState($results, (int) $savedRound);
+}
+
 // Resolve all gameplay and hints through the persisted selection, never a bank index.
 function selectedQuizQuestion(array $quiz, array $questions): array
 {

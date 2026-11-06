@@ -36,7 +36,8 @@ try {
         FROM quiz_results WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $stats = $stmt->fetch(PDO::FETCH_ASSOC);
-    $passedRounds = min((int) $stats['easy_passed'], (int) $stats['medium_passed'], (int) $stats['hard_passed']);
+    $round = getQuizRoundState($pdo, (int) $_SESSION['player_id']);
+    $passedRounds = $round['passed_rounds'];
     $stmt = $pdo->prepare('SELECT COALESCE(SUM(points), 0) FROM banana_rewards WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $bananaPoints = (int) $stmt->fetchColumn();
@@ -44,10 +45,10 @@ try {
     // Format the stored wall-clock timestamp without applying PHP's timezone.
     $stmt = $pdo->prepare('SELECT difficulty, score, completed_at,
         COALESCE(result_status, CASE WHEN score >= 3 THEN \'passed\' ELSE \'not_passed\' END) AS result_status,
-        ROW_NUMBER() OVER (PARTITION BY difficulty ORDER BY completed_at ASC NULLS LAST, id ASC) AS round_no,
+        round_no,
         TO_CHAR(completed_at, \'DD Mon YYYY\') AS completed_date,
         TO_CHAR(completed_at, \'FMHH12:MI AM\') AS completed_time
-        FROM quiz_results WHERE user_id = :id
+        FROM (' . quizRoundResultsSql(true) . ') AS round_results
         ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 3');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -130,19 +131,34 @@ try {
                     <?php endif; ?>
                 </section>
                 <section class="dashboard-panel">
-                    <h3>IT Quiz Book</h3>
-                    <p><?= $activeDifficulty ? 'Finish your current quiz or bonus before starting another difficulty.' : 'Choose a difficulty, then click Start Quiz.' ?></p>
+                    <div class="quiz-book-heading">
+                        <h3>IT Quiz Book</h3>
+                        <button type="button" id="howToPlayButton" class="quiz-secondary" aria-haspopup="dialog" aria-controls="howToPlayDialog">How to Play</button>
+                    </div>
+                    <p>Current Round <strong><?= $round['current'] ?></strong> &middot; <?= count($round['completed']) ?>/3 Completed</p>
+                    <?php if ($round['complete']): ?>
+                        <p class="round-complete-message" role="status">Round <?= $round['current'] ?> completed! Start the next round when you're ready.</p>
+                    <?php else: ?>
+                        <p><?= $activeDifficulty ? 'Finish your current quiz or bonus before starting another difficulty.' : 'Choose a difficulty, then click Start Quiz.' ?></p>
+                    <?php endif; ?>
                     <?php if ($activeDifficulty): ?>
                         <p>Active difficulty: <strong><?= escapeDashboard(ucfirst($activeDifficulty)) ?></strong></p>
                     <?php endif; ?>
                     <form id="difficultyForm">
                         <div class="difficulty-options" role="group" aria-label="Quiz difficulty">
                             <?php foreach (['easy' => 'Easy', 'medium' => 'Medium', 'hard' => 'Hard'] as $value => $label): ?>
-                                <?php $active = $activeDifficulty === $value; ?>
-                                <button type="button" class="quiz-link difficulty-choice" data-difficulty="<?= $value ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label ?><?= $activeDifficulty ? ($active ? ', active quiz' : ', locked') : '' ?>" <?= $activeDifficulty ? 'disabled' : '' ?>><span><?= $label ?></span><span class="difficulty-icon" aria-hidden="true"><?= $activeDifficulty ? ($active ? '&#10003;' : '&#128274;') : '' ?></span></button>
+                                <?php
+                                    $active = $activeDifficulty === $value;
+                                    $completed = in_array($value, $round['completed'], true);
+                                    $state = $active ? 'active quiz' : ($completed ? 'completed' : ($activeDifficulty ? 'locked' : 'available'));
+                                ?>
+                                <button type="button" class="quiz-link difficulty-choice<?= $completed ? ' difficulty-completed' : '' ?>" data-difficulty="<?= $value ?>" data-completed="<?= $completed ? 'true' : 'false' ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label . ', ' . $state ?>" <?= $activeDifficulty || $completed ? 'disabled' : '' ?>><span class="difficulty-label"><?= $label ?><?php if ($completed): ?><small>Completed</small><?php endif; ?></span><span class="difficulty-icon" aria-hidden="true"><?= $active || $completed ? '&#10003;' : ($activeDifficulty ? '&#128274;' : '') ?></span></button>
                             <?php endforeach; ?>
                         </div>
-                        <?php if (!$activeDifficulty): ?>
+                        <?php if ($round['complete'] && !$activeDifficulty): ?>
+                            <button type="button" id="nextRoundButton" data-round="<?= $round['current'] ?>">Start Round <?= $round['current'] + 1 ?></button>
+                            <p id="nextRoundStatus" role="status" aria-live="polite"></p>
+                        <?php elseif (!$activeDifficulty): ?>
                             <div class="difficulty-actions">
                                 <button type="button" id="clearDifficulty" class="quiz-secondary" disabled>Clear Selection</button>
                                 <button type="submit" id="startQuizButton" disabled>Start Quiz</button>
@@ -179,7 +195,7 @@ try {
                             <div data-difficulty="<?= $value ?>"><dt><?= $label ?>:</dt><dd><?= (int) $stats[$value . '_completed'] ?></dd></div>
                         <?php endforeach; ?>
                     </dl>
-                    <p>Passed rounds: <strong><?= $passedRounds ?></strong> · Next round: <?= $passedRounds + 1 ?></p>
+                    <p>Passed rounds: <strong><?= $passedRounds ?></strong> · Current round: <?= $round['current'] ?></p>
                     <?php if (!$results): ?><p>No completed quizzes yet.</p><?php else: ?>
                         <div class="results-scroll" role="region" aria-label="Recent quiz results" tabindex="0">
                         <table class="results-table">
@@ -195,8 +211,9 @@ try {
                             <?php endforeach; ?></tbody>
                         </table>
                         </div>
-                        <p class="results-note">Round labels count attempts. Passed rounds require a pass at all three levels. Times shown as recorded.</p>
+                        <p class="results-note">Each level's nth attempt belongs to round n, including older repeats. Resolved results complete a level; passed rounds require all three levels to pass. Times shown as recorded.</p>
                     <?php endif; ?>
+                    <a class="quiz-link results-history-link" href="results.php">View All Results</a>
                 </section>
                 <section class="dashboard-panel">
                     <h3>Achievements</h3>
@@ -212,8 +229,28 @@ try {
         <p id="message" role="status" aria-live="polite"></p>
     </main>
 
+    <dialog id="howToPlayDialog" class="how-to-play-dialog" aria-labelledby="howToPlayTitle">
+        <h2 id="howToPlayTitle">How to Play</h2>
+        <ol>
+            <li>Choose any available difficulty: Easy, Medium or Hard. Click <strong>Start Quiz</strong> when ready.</li>
+            <li>Answer four IT questions. Each has a 45-second timer, and each correct answer earns one quiz point.</li>
+            <li>Score 3/4 or 4/4 to pass normally. A score of 2/4 unlocks a <strong>Banana Bonus Challenge</strong> with up to three attempts.</li>
+            <li>Solve the bonus to earn Bonus Passed. Your score stays 2/4; the bonus does not award Banana points.</li>
+            <li>During a question, use <strong>Get Hint</strong> and solve a Banana puzzle to unlock its hint and earn 10 Banana points once. The timer keeps running; each wrong puzzle answer deducts 10 seconds.</li>
+            <li>Click <strong>Pause Quiz</strong> or <strong>Back to Dashboard</strong> to pause and save your progress. Use Resume Quiz to continue.</li>
+            <li>Complete each difficulty once, in any order, to finish a round. Passed, Bonus Passed and Not Passed all count; a pending bonus must be resolved first.</li>
+            <li>A passed round needs passes at all three difficulties. When a round is complete, click <strong>Start Round N</strong> to begin the next round, then choose a difficulty.</li>
+            <li>Review Recent Results, <strong>View All Results</strong> and the leaderboard from your Dashboard.</li>
+        </ol>
+        <button type="button" id="closeHowToPlay">Close</button>
+    </dialog>
+
     <script src="js/auth.js"></script>
     <script>
+        const howToPlayDialog = document.getElementById('howToPlayDialog');
+        document.getElementById('howToPlayButton').addEventListener('click', () => howToPlayDialog.showModal());
+        document.getElementById('closeHowToPlay').addEventListener('click', () => howToPlayDialog.close());
+
         const difficultyForm = document.getElementById('difficultyForm');
         const difficultyChoices = difficultyForm.querySelectorAll('[data-difficulty]');
         const startQuizButton = document.getElementById('startQuizButton');
@@ -225,12 +262,13 @@ try {
         function updateDifficultyControls() {
             difficultyChoices.forEach(button => {
                 const selected = button.dataset.difficulty === selectedDifficulty;
+                const completed = button.dataset.completed === 'true';
                 const locked = Boolean(selectedDifficulty) && !selected;
                 const label = button.dataset.difficulty[0].toUpperCase() + button.dataset.difficulty.slice(1);
                 button.setAttribute('aria-pressed', String(selected));
-                button.setAttribute('aria-label', label + (selected ? ', selected' : locked ? ', locked' : ''));
-                button.querySelector('.difficulty-icon').textContent = selected ? '\u2713' : locked ? '\uD83D\uDD12' : '';
-                button.disabled = startingQuiz || locked;
+                button.setAttribute('aria-label', label + (completed ? ', completed' : selected ? ', selected' : locked ? ', locked' : ', available'));
+                button.querySelector('.difficulty-icon').textContent = completed || selected ? '\u2713' : locked ? '\uD83D\uDD12' : '';
+                button.disabled = startingQuiz || completed || locked;
             });
             startQuizButton.disabled = startingQuiz || !selectedDifficulty;
             clearDifficulty.disabled = startingQuiz || !selectedDifficulty;
@@ -279,6 +317,36 @@ try {
                         : error.message || 'Could not start the quiz. Please try again.';
                     startingQuiz = false;
                     updateDifficultyControls();
+                }
+            });
+        }
+        const nextRoundButton = document.getElementById('nextRoundButton');
+        if (nextRoundButton) {
+            nextRoundButton.addEventListener('click', async () => {
+                if (nextRoundButton.disabled) return;
+                nextRoundButton.disabled = true;
+                const status = document.getElementById('nextRoundStatus');
+                status.textContent = 'Starting next round...';
+                try {
+                    const token = await getCsrfToken();
+                    const response = await fetch('../backend/quiz.php?action=next_round', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                        body: JSON.stringify({ current_round: Number(nextRoundButton.dataset.round) })
+                    });
+                    const result = await response.json();
+                    if (response.status === 401) {
+                        window.location.href = 'login.html';
+                        return;
+                    }
+                    if (response.status === 409 || response.ok) {
+                        window.location.reload();
+                        return;
+                    }
+                    throw new Error(result.message || 'Could not start the next round.');
+                } catch (error) {
+                    status.textContent = error.message || 'Could not confirm the next round. Refresh and try again.';
+                    nextRoundButton.disabled = false;
                 }
             });
         }
