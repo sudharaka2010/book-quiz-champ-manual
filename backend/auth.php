@@ -19,9 +19,9 @@ function reply(int $status, string $message, array $extra = []): void
 
 function readInput(): array
 {
-    $contentType = $_SERVER['CONTENT_TYPE'] ?? '';
+    $contentType = trim($_SERVER['CONTENT_TYPE'] ?? '');
 
-    if (stripos($contentType, 'application/json') !== 0) {
+    if (!preg_match('/^application\/json(?:\s*;\s*[a-z0-9!#$%&\'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&\'*+.^_`|~-]+|"[^"\\\\]*"))(?:\s*;\s*[a-z0-9!#$%&\'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&\'*+.^_`|~-]+|"[^"\\\\]*"))*\s*$/i', $contentType)) {
         reply(415, 'JSON is required.');
     }
 
@@ -29,7 +29,13 @@ function readInput(): array
         reply(413, 'Request is too large.');
     }
 
-    $data = json_decode(file_get_contents('php://input'), true);
+    $input = file_get_contents('php://input', false, null, 0, 4097);
+
+    if ($input === false || strlen($input) > 4096) {
+        reply(413, 'Request is too large.');
+    }
+
+    $data = json_decode($input, true);
 
     if (!is_array($data) || array_is_list($data)) {
         reply(400, 'Invalid request data.');
@@ -280,7 +286,9 @@ if ($action === 'login') {
             reply(401, 'Invalid email or password.');
         }
 
-        if ($player['email_verified'] !== true) {
+        $emailVerified = in_array($player['email_verified'], [true, 't', 'true', 1, '1'], true);
+
+        if (!$emailVerified) {
             unset($_SESSION['player_id'], $_SESSION['player_name'], $_SESSION['email_verified'], $_SESSION['quiz'], $_SESSION['banana']);
             session_regenerate_id(true);
             $_SESSION['pending_login'] = [
