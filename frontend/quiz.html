@@ -20,7 +20,7 @@
                     <strong id="level">IT Quiz</strong>
                     <p id="progress">Question 1 of 4</p>
                 </div>
-                <strong id="timer">00:45</strong>
+                <strong id="timer">02:00</strong>
             </div>
 
             <h2 id="questionText">Loading question...</h2>
@@ -38,12 +38,12 @@
             <p class="quiz-save-note">Progress saves automatically. Back to Dashboard pauses your quiz.</p>
             <section id="bananaSection" hidden>
                 <h3>Solve a Banana puzzle to unlock a hint</h3>
-                <p>Solve this optional puzzle to unlock a hint.</p>
+                <p>One hint opportunity per difficulty. Solve this puzzle before leaving the current question; the shared timer keeps running.</p>
                 <img id="bananaImage" alt="Banana maths puzzle with a missing number">
                 <form id="bananaForm">
-                    <label for="bananaAnswer">Missing number (0–9)</label>
-                    <input id="bananaAnswer" type="number" min="0" max="9" step="1" required>
-                    <button id="bananaSubmit" type="submit">Check puzzle answer</button>
+                    <p>Select the missing number (0–9)</p>
+                    <div class="banana-digits" role="group" aria-label="Banana hint answer"></div>
+                    <button id="bananaSubmit" type="submit" disabled>Submit Answer</button>
                 </form>
             </section>
             <p id="bananaMessage" role="status" aria-live="polite" hidden></p>
@@ -61,9 +61,9 @@
                 <button id="startBonus" type="button">Start Bonus Challenge</button>
                 <form id="bonusForm" hidden>
                     <img id="bonusImage" alt="Banana bonus maths puzzle with a missing number">
-                    <label for="bonusAnswer">Missing number (0–9)</label>
-                    <input id="bonusAnswer" type="number" min="0" max="9" step="1" required>
-                    <button id="bonusSubmit" type="submit">Check bonus answer</button>
+                    <p>Select the missing number (0–9)</p>
+                    <div class="banana-digits" role="group" aria-label="Banana bonus answer"></div>
+                    <button id="bonusSubmit" type="submit" disabled>Submit Answer</button>
                 </form>
                 <p id="bonusMessage" role="status" aria-live="polite" hidden></p>
             </section>
