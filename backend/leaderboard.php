@@ -4,7 +4,7 @@ require_once __DIR__ . '/profile.php';
 
 function leaderboardCategories(): array
 {
-    return ['overall_points' => 'Overall', 'passed_rounds' => 'Passed Rounds',
+    return ['overall_points' => 'Overall', 'completed_levels' => 'Completed Levels',
         'quiz_passes' => 'Quiz Passes', 'perfect_scores' => 'Perfect Scores',
         'no_hints' => 'No Hints', 'banana_points' => 'Banana Points'];
 }
@@ -13,42 +13,30 @@ function getLeaderboard(PDO $pdo, string $category = 'overall_points', int $limi
 {
     // Only a whitelisted column name may be used in ORDER BY.
     if (!array_key_exists($category, leaderboardCategories())) $category = 'overall_points';
-    $roundResults = quizRoundResultsSql();
-    $sql = "WITH round_results AS ($roundResults), round_outcomes AS (
-        SELECT user_id, round_no FROM round_results
-        GROUP BY user_id, round_no
-        HAVING COUNT(*) = 3 AND BOOL_AND(resolved_status IN ('passed', 'bonus_passed'))
-    ), round_totals AS (
-        SELECT user_id, COUNT(*) AS passed_rounds FROM round_outcomes GROUP BY user_id
-    ), result_counts AS (
-        SELECT user_id, COUNT(*) AS completed,
-            COUNT(*) FILTER (WHERE score >= 3) AS normal_passes,
-            COUNT(*) FILTER (WHERE result_status = 'bonus_passed') AS bonus_passes,
+    $officialResults = officialQuizResultsSql();
+    $sql = "WITH official_results AS ($officialResults), game_totals AS (
+        SELECT user_id, game_id, COUNT(*) AS completed_levels, SUM(overall_points) AS overall_points,
+            COUNT(*) FILTER (WHERE resolved_status IN ('passed', 'bonus_passed')) AS quiz_passes,
             COUNT(*) FILTER (WHERE score = 4) AS perfect_scores,
-            COUNT(*) FILTER (WHERE score >= 3 AND hint_used IS FALSE) AS no_hints,
-            COUNT(*) FILTER (WHERE difficulty = 'easy' AND (score >= 3 OR result_status = 'bonus_passed')) AS easy_passed,
-            COUNT(*) FILTER (WHERE difficulty = 'medium' AND (score >= 3 OR result_status = 'bonus_passed')) AS medium_passed,
-            COUNT(*) FILTER (WHERE difficulty = 'hard' AND (score >= 3 OR result_status = 'bonus_passed')) AS hard_passed
-        FROM quiz_results GROUP BY user_id
+            COUNT(*) FILTER (WHERE resolved_status = 'passed' AND hint_used IS FALSE) AS no_hints
+        FROM official_results GROUP BY user_id, game_id HAVING COUNT(*) = 3
+    ), result_counts AS (
+        SELECT DISTINCT ON (user_id) * FROM game_totals
+        ORDER BY user_id, overall_points DESC, perfect_scores DESC, game_id ASC
     ), reward_totals AS (
         SELECT user_id, SUM(points) AS banana_points FROM banana_rewards GROUP BY user_id
-    ), player_totals AS (
-        SELECT u.id, u.name, u.profile_image,
-            COALESCE(r.normal_passes, 0) AS normal_passes,
-            COALESCE(r.bonus_passes, 0) AS bonus_passes,
-            COALESCE(r.normal_passes + r.bonus_passes, 0) AS quiz_passes,
-            COALESCE(r.perfect_scores, 0) AS perfect_scores,
-            COALESCE(r.no_hints, 0) AS no_hints,
-            COALESCE(rt.passed_rounds, 0) AS passed_rounds,
-            COALESCE(b.banana_points, 0) AS banana_points
+    ) SELECT u.id, u.name, u.profile_image,
+        COALESCE(r.completed_levels, 0) AS completed_levels,
+        COALESCE(r.overall_points, 0) AS overall_points,
+        COALESCE(r.quiz_passes, 0) AS quiz_passes,
+        COALESCE(r.perfect_scores, 0) AS perfect_scores,
+        COALESCE(r.no_hints, 0) AS no_hints,
+        COALESCE(b.banana_points, 0) AS banana_points
         FROM users u LEFT JOIN result_counts r ON r.user_id = u.id
         LEFT JOIN reward_totals b ON b.user_id = u.id
-        LEFT JOIN round_totals rt ON rt.user_id = u.id
-        WHERE u.email_verified = TRUE AND (COALESCE(r.completed, 0) > 0 OR COALESCE(b.banana_points, 0) > 0)
-    ), rankings AS (
-        SELECT *, normal_passes * 10 + bonus_passes * 5 + perfect_scores * 5
-            + no_hints * 5 + passed_rounds * 20 AS overall_points FROM player_totals
-    ) SELECT * FROM rankings ORDER BY {$category} DESC, passed_rounds DESC, perfect_scores DESC, id ASC";
+        WHERE u.email_verified = TRUE
+            AND (r.completed_levels > 0 OR b.banana_points > 0)
+        ORDER BY {$category} DESC, completed_levels DESC, perfect_scores DESC, u.id ASC";
     if ($limit > 0) $sql .= ' LIMIT :limit';
     $stmt = $pdo->prepare($sql);
     if ($limit > 0) $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);

@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
     profile_image VARCHAR(64),
     question_history JSONB NOT NULL DEFAULT '{}'::jsonb,
     current_round INTEGER CHECK (current_round > 0),
+    current_game INTEGER NOT NULL DEFAULT 1 CHECK (current_game > 0),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -15,6 +16,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS quiz_results (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
+    game_id INTEGER NOT NULL DEFAULT 1 CHECK (game_id > 0),
     difficulty VARCHAR(10) NOT NULL
         CHECK (difficulty IN ('easy', 'medium', 'hard')),
     score INTEGER NOT NULL
@@ -56,7 +58,7 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
 -- The database and book_quiz_app role must already exist.
 -- Run as the table owner in pgAdmin. The application role needs these rights.
 GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_progress TO book_quiz_app;
-GRANT SELECT, INSERT, UPDATE ON quiz_results TO book_quiz_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_results TO book_quiz_app;
 
 -- Additive migration for an existing book_quiz_champDB (run as table owner).
 -- NULL question_ids preserves the original fixed question order on first load.
@@ -66,3 +68,13 @@ ALTER TABLE quiz_progress ADD COLUMN IF NOT EXISTS question_ids JSONB;
 -- Manual round advancement: NULL is initialised from unchanged result history
 -- on the player's first dashboard/API visit, preserving an unfinished quiz.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS current_round INTEGER CHECK (current_round > 0);
+
+-- Replay games: existing results remain together in Game 1. Run manually.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS current_game INTEGER NOT NULL DEFAULT 1 CHECK (current_game > 0);
+ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS game_id INTEGER NOT NULL DEFAULT 1 CHECK (game_id > 0);
+
+-- Shared timer and gameplay records. Apply manually; NULL preserves unknown history.
+ALTER TABLE quiz_progress ADD COLUMN IF NOT EXISTS timing JSONB;
+ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS timing JSONB;
+ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS hint_unlocked BOOLEAN;
+ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS bonus_used BOOLEAN;

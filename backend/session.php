@@ -43,12 +43,55 @@ function quizSecondsLeft(array $quiz): float
     return max(0, $quiz['deadline'] - ($quiz['paused_at'] ?? microtime(true)));
 }
 
+// Finish or time out a question using server timestamps. Pauses shift both timestamps.
+function recordQuizAnswer(array &$quiz, string $outcome, float $now): void
+{
+    $timing = &$quiz['timing'];
+    $started = $timing['question_started_at'];
+    $timing['answers'][] = [
+        'number' => $quiz['index'] + 1,
+        'seconds' => $started === null ? null : round(max(0, $now - $started), 3),
+        'outcome' => $outcome
+    ];
+    $quiz['index']++;
+    $timing['question_started_at'] = $now;
+}
+
+// The caller holds the player lock and commits result plus progress deletion together.
+function finishQuiz(PDO $pdo): array
+{
+    $quiz = &$_SESSION['quiz'];
+    $end = min(microtime(true), $quiz['deadline']);
+    while ($quiz['index'] < 4) recordQuizAnswer($quiz, 'timed_out', $end);
+    $timing = $quiz['timing'];
+    $timing['total_seconds'] = $timing['started_at'] === null ? null
+        : round(max(0, $end - $timing['started_at']), 3);
+    // Completed records need durations, not working timestamps.
+    unset($timing['started_at'], $timing['question_started_at']);
+    $stmt = $pdo->prepare('INSERT INTO quiz_results
+        (user_id, game_id, difficulty, score, result_status, hint_used, hint_unlocked, bonus_used, timing)
+        VALUES (:player, :game, :difficulty, :score, :status, :used, :unlocked, FALSE, :timing) RETURNING *');
+    $stmt->execute([
+        'player' => $_SESSION['player_id'], 'game' => $quiz['game_id'],
+        'difficulty' => $quiz['difficulty'], 'score' => $quiz['score'],
+        'status' => $quiz['score'] >= 3 ? 'passed' : ($quiz['score'] === 2 ? 'bonus_pending' : 'not_passed'),
+        'used' => $quiz['hint_used'] ? 'true' : 'false',
+        'unlocked' => $quiz['hint_unlocked'] ? 'true' : 'false',
+        'timing' => json_encode($timing, JSON_THROW_ON_ERROR)
+    ]);
+    $result = $stmt->fetch(PDO::FETCH_ASSOC);
+    $quiz['completed'] = true;
+    unset($_SESSION['banana']);
+    return publicQuizResult($result);
+}
+
 // Public result data never includes the stored Banana solution or token.
 function publicQuizResult(array $row): array
 {
     $status = $row['result_status'] ?? ($row['score'] >= 3 ? 'passed' : 'not_passed');
     return [
         'completed' => true, 'result_id' => (int) $row['id'],
+        'game_id' => (int) $row['game_id'],
         'difficulty' => $row['difficulty'], 'score' => (int) $row['score'], 'total' => 4,
         'status' => $status, 'passed' => in_array($status, ['passed', 'bonus_passed'], true),
         'bonus_available' => $status === 'bonus_pending',
@@ -64,65 +107,72 @@ function pendingBonus(PDO $pdo): array|false
     return $stmt->fetch(PDO::FETCH_ASSOC);
 }
 
-// Preserve existing labels: the nth attempt at each difficulty belongs to round n.
-// Include pending bonuses in numbering, but only resolved outcomes complete a slot.
-function quizRoundResultsSql(bool $onePlayer = false): string
+// One official result per difficulty in each game, preserving legacy attempts.
+function officialQuizResultsSql(bool $onePlayer = false): string
 {
-    return "SELECT quiz_results.*,
-        COALESCE(result_status, CASE WHEN score >= 3 THEN 'passed' ELSE 'not_passed' END) AS resolved_status,
-        ROW_NUMBER() OVER (PARTITION BY user_id, difficulty ORDER BY completed_at ASC NULLS LAST, id ASC) AS round_no
-        FROM quiz_results" . ($onePlayer ? ' WHERE user_id = :id' : '');
+    $where = $onePlayer ? ' WHERE user_id = :id AND game_id = :game' : '';
+    return "SELECT official.*,
+        CASE WHEN resolved_status = 'bonus_passed' THEN
+            CASE difficulty WHEN 'easy' THEN 5 WHEN 'medium' THEN 8 ELSE 10 END
+        WHEN resolved_status = 'passed' THEN
+            CASE difficulty WHEN 'easy' THEN 10 WHEN 'medium' THEN 15 ELSE 20 END
+            + CASE WHEN score = 4 THEN 5 ELSE 0 END
+            + CASE WHEN hint_used IS FALSE THEN 5 ELSE 0 END
+        ELSE 0 END AS overall_points
+        FROM (
+            SELECT DISTINCT ON (user_id, game_id, difficulty) resolved.* FROM (
+                SELECT quiz_results.*,
+                    COALESCE(result_status, CASE WHEN score >= 3 THEN 'passed' ELSE 'not_passed' END) AS resolved_status
+                FROM quiz_results" . $where . "
+            ) AS resolved
+            WHERE resolved_status IN ('passed', 'bonus_passed', 'not_passed')
+            ORDER BY user_id, game_id, difficulty, completed_at ASC NULLS LAST, id ASC
+        ) AS official";
 }
 
-function quizRoundState(array $results, ?int $currentRound = null, bool $unfinishedQuiz = false): array
+function getPlayerGameState(PDO $pdo, int $playerId): array
 {
-    $rounds = [];
-    $occupied = [];
-    foreach ($results as $result) {
-        $occupied[(int) $result['round_no']] = true;
-        if (in_array($result['resolved_status'], ['passed', 'bonus_passed', 'not_passed'], true)) {
-            $rounds[(int) $result['round_no']][$result['difficulty']] = $result['resolved_status'];
-        }
+    $stmt = $pdo->prepare('SELECT current_game FROM users WHERE id = :id');
+    $stmt->execute(['id' => $playerId]);
+    $gameId = (int) $stmt->fetchColumn();
+    $stmt = $pdo->prepare(officialQuizResultsSql(true));
+    $stmt->execute(['id' => $playerId, 'game' => $gameId]);
+    $state = ['game_id' => $gameId, 'results' => [], 'completed' => [], 'complete' => false,
+        'passed' => 0, 'best' => null, 'overall_points' => 0, 'no_hints_passes' => 0];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $result) {
+        $state['results'][$result['difficulty']] = $result;
+        $state['completed'][] = $result['difficulty'];
+        $state['passed'] += in_array($result['resolved_status'], ['passed', 'bonus_passed'], true) ? 1 : 0;
+        $state['best'] = max($state['best'] ?? 0, (int) $result['score']);
+        $state['overall_points'] += (int) $result['overall_points'];
+        if ($result['resolved_status'] === 'passed' && $result['hint_used'] === false) $state['no_hints_passes']++;
     }
-    $current = 1;
-    while (count($rounds[$current] ?? []) === 3) $current++;
-    // Existing players keep partial rounds and active quizzes. Otherwise show
-    // the latest completed round until they explicitly choose to advance.
-    if ($currentRound !== null) $current = $currentRound;
-    elseif (!$unfinishedQuiz && !isset($occupied[$current]) && $current > 1) $current--;
-    $completed = 0;
-    $passed = 0;
-    foreach ($rounds as $outcomes) {
-        if (count($outcomes) === 3) {
-            $completed++;
-            if (!in_array('not_passed', $outcomes, true)) $passed++;
-        }
-    }
-    return ['current' => $current, 'completed' => array_keys($rounds[$current] ?? []),
-        'complete' => count($rounds[$current] ?? []) === 3,
-        'completed_rounds' => $completed, 'passed_rounds' => $passed];
+    $state['complete'] = count($state['completed']) === 3;
+    $stmt = $pdo->prepare('SELECT * FROM quiz_progress WHERE user_id = :id');
+    $stmt->execute(['id' => $playerId]);
+    $state['progress'] = $stmt->fetch(PDO::FETCH_ASSOC);
+    // A saved quiz has no reliable historical game identity. Never guess or discard it.
+    $state['progress_conflict'] = $state['progress'] &&
+        in_array($state['progress']['difficulty'], $state['completed'], true);
+    $state['conflict_message'] = $state['progress_conflict']
+        ? 'Saved quiz progress conflicts with a completed difficulty. Explicit game reconciliation is required; your progress has been preserved.'
+        : '';
+    return $state;
 }
 
-function getQuizRoundState(PDO $pdo, int $playerId): array
+// Called inside the same player transaction lock used by quizzes and Banana.
+function replayPlayerGame(PDO $pdo, int $expectedGame): void
 {
-    $stmt = $pdo->prepare('SELECT current_round FROM users WHERE id = :id');
-    $stmt->execute(['id' => $playerId]);
-    $savedRound = $stmt->fetchColumn();
-    if ($savedRound === false) throw new RuntimeException('Player not found.');
-    $stmt = $pdo->prepare(quizRoundResultsSql(true));
-    $stmt->execute(['id' => $playerId]);
-    $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    if ($savedRound === null) {
-        $stmt = $pdo->prepare('SELECT 1 FROM quiz_progress WHERE user_id = :id');
-        $stmt->execute(['id' => $playerId]);
-        $initial = quizRoundState($results, null, (bool) $stmt->fetchColumn());
-        // COALESCE prevents a concurrent dashboard read from overwriting a choice.
-        $stmt = $pdo->prepare('UPDATE users SET current_round = COALESCE(current_round, :round)
-            WHERE id = :id RETURNING current_round');
-        $stmt->execute(['round' => $initial['current'], 'id' => $playerId]);
-        $savedRound = $stmt->fetchColumn();
+    $game = getPlayerGameState($pdo, (int) $_SESSION['player_id']);
+    if ($game['progress_conflict']) {
+        throw new InvalidArgumentException($game['conflict_message']);
     }
-    return quizRoundState($results, (int) $savedRound);
+    if ($game['game_id'] !== $expectedGame || !$game['complete'] ||
+        $game['progress'] || pendingBonus($pdo)) {
+        throw new InvalidArgumentException('Finish all three difficulties and any unfinished quiz or bonus before replaying. Refresh the dashboard if this game has already changed.');
+    }
+    $stmt = $pdo->prepare('UPDATE users SET current_game = current_game + 1 WHERE id = :id');
+    $stmt->execute(['id' => $_SESSION['player_id']]);
 }
 
 // Resolve all gameplay and hints through the persisted selection, never a bank index.
@@ -171,9 +221,18 @@ function loadQuizProgress(PDO $pdo): void
     $stmt = $pdo->prepare('SELECT * FROM quiz_progress WHERE user_id = :id FOR UPDATE');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $pdo->query('SELECT timing FROM quiz_progress LIMIT 0');
+    $pdo->query('SELECT timing, hint_unlocked, bonus_used FROM quiz_results LIMIT 0');
     unset($_SESSION['banana']);
+    if ($row) {
+        $game = getPlayerGameState($pdo, (int) $_SESSION['player_id']);
+        if ($game['progress_conflict']) {
+            unset($_SESSION['quiz']);
+            throw new DomainException($game['conflict_message']);
+        }
+    }
     if (!$row) {
-        if (empty($_SESSION['quiz']['completed'])) unset($_SESSION['quiz']);
+        unset($_SESSION['quiz']);
         return;
     }
     if (!array_key_exists('paused_at', $row) ||
@@ -198,20 +257,14 @@ function loadQuizProgress(PDO $pdo): void
             throw new RuntimeException('Unknown saved question.');
         }
     }
-    if ($row['question_ids'] === null) {
-        // Record legacy questions before completion can remove the progress row.
-        $stmt = $pdo->prepare('SELECT question_history FROM users WHERE id = :id');
-        $stmt->execute(['id' => $_SESSION['player_id']]);
-        $history = json_decode($stmt->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
-        $level = $row['difficulty'];
-        $history[$level] = [
-            'seen' => array_values(array_unique(array_merge($history[$level]['seen'] ?? [], $ids))),
-            'previous' => $ids
-        ];
-        $stmt = $pdo->prepare('UPDATE users SET question_history = :history WHERE id = :id');
-        $stmt->execute(['history' => json_encode($history, JSON_THROW_ON_ERROR), 'id' => $_SESSION['player_id']]);
-    }
     $_SESSION['quiz'] = [
+        'timing' => $row['timing'] === null ? [
+            'game_id' => $game['game_id'], 'started_at' => null, 'question_started_at' => null,
+            'answers' => array_map(fn($number) => ['number' => $number, 'seconds' => null, 'outcome' => null],
+                $row['question_index'] > 0 ? range(1, (int) $row['question_index']) : [])
+        ] : json_decode($row['timing'], true, 512, JSON_THROW_ON_ERROR),
+        'legacy_questions' => $row['question_ids'] === null,
+        'game_id' => $game['game_id'],
         'question_ids' => $ids,
         'difficulty' => $row['difficulty'], 'index' => (int) $row['question_index'],
         'score' => (int) $row['score'], 'deadline' => (float) $row['deadline'],
@@ -219,6 +272,9 @@ function loadQuizProgress(PDO $pdo): void
         'hint_used' => $row['hint_used'],
         'paused_at' => $row['paused_at'] === null ? null : (float) $row['paused_at']
     ];
+    if (($_SESSION['quiz']['timing']['game_id'] ?? null) !== $game['game_id']) {
+        throw new DomainException('Saved quiz belongs to a different game. Explicit reconciliation is required.');
+    }
     if ($row['banana_state'] !== null) {
         $banana = json_decode($row['banana_state'], true, 512, JSON_THROW_ON_ERROR);
         if (!is_array($banana) || !is_int($banana['question_id'] ?? null) ||
@@ -234,19 +290,33 @@ function loadQuizProgress(PDO $pdo): void
 function saveQuizProgress(PDO $pdo): void
 {
     $quiz = $_SESSION['quiz'] ?? null;
+    if (!empty($quiz['legacy_questions'])) {
+        // Record legacy questions before completion can remove the progress row.
+        $stmt = $pdo->prepare('SELECT question_history FROM users WHERE id = :id');
+        $stmt->execute(['id' => $_SESSION['player_id']]);
+        $history = json_decode($stmt->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
+        $level = $quiz['difficulty'];
+        $history[$level] = [
+            'seen' => array_values(array_unique(array_merge($history[$level]['seen'] ?? [], $quiz['question_ids']))),
+            'previous' => $quiz['question_ids']
+        ];
+        $stmt = $pdo->prepare('UPDATE users SET question_history = :history WHERE id = :id');
+        $stmt->execute(['history' => json_encode($history, JSON_THROW_ON_ERROR), 'id' => $_SESSION['player_id']]);
+    }
     if (!$quiz || $quiz['completed']) {
         $stmt = $pdo->prepare('DELETE FROM quiz_progress WHERE user_id = :id');
         $stmt->execute(['id' => $_SESSION['player_id']]);
     } else {
         $stmt = $pdo->prepare('INSERT INTO quiz_progress
-            (user_id, difficulty, question_index, score, deadline, paused_at, hint_unlocked, hint_used, banana_state, question_ids)
-            VALUES (:id, :difficulty, :position, :score, :deadline, :paused, :hint, :used, :banana, :questions)
+            (user_id, difficulty, question_index, score, deadline, paused_at, hint_unlocked, hint_used, banana_state, question_ids, timing)
+            VALUES (:id, :difficulty, :position, :score, :deadline, :paused, :hint, :used, :banana, :questions, :timing)
             ON CONFLICT (user_id) DO UPDATE SET difficulty = EXCLUDED.difficulty,
             question_index = EXCLUDED.question_index, score = EXCLUDED.score,
             deadline = EXCLUDED.deadline, paused_at = EXCLUDED.paused_at, hint_unlocked = EXCLUDED.hint_unlocked,
-            question_ids = EXCLUDED.question_ids, hint_used = EXCLUDED.hint_used, banana_state = EXCLUDED.banana_state, updated_at = CURRENT_TIMESTAMP');
+            timing = EXCLUDED.timing, question_ids = EXCLUDED.question_ids, hint_used = EXCLUDED.hint_used, banana_state = EXCLUDED.banana_state, updated_at = CURRENT_TIMESTAMP');
         $stmt->execute([
             'id' => $_SESSION['player_id'], 'difficulty' => $quiz['difficulty'],
+            'timing' => json_encode($quiz['timing'], JSON_THROW_ON_ERROR),
             'questions' => json_encode($quiz['question_ids'], JSON_THROW_ON_ERROR),
             'position' => $quiz['index'], 'score' => $quiz['score'],
             'deadline' => $quiz['deadline'], 'hint' => !empty($quiz['hint_unlocked']) ? 'true' : 'false',

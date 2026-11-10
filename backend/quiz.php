@@ -23,7 +23,7 @@ function sendResponse(int $status, array $data): void
     global $pdo;
     if (isset($pdo) && $pdo->inTransaction()) {
         try {
-            if ($status < 400) saveQuizProgress($pdo);
+            if ($status < 400 && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') saveQuizProgress($pdo);
             else $pdo->rollBack();
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -85,7 +85,10 @@ function currentQuestion(array $quiz, array $questions): array
         'difficulty' => $quiz['difficulty'],
         'question' => $item['question'],
         'options' => $item['options'],
-        'hint' => !empty($quiz['hint_unlocked']) ? $item['hint'] : null,
+        'hint' => !empty($quiz['hint_unlocked']) &&
+            ($_SESSION['banana']['question_id'] ?? null) === $item['id'] ? $item['hint'] : null,
+        'hint_available' => !$quiz['hint_used'] ||
+            (!empty($_SESSION['banana']) && $_SESSION['banana']['question_id'] === $item['id'] && !$quiz['hint_unlocked']),
         'paused' => isset($quiz['paused_at']),
         'seconds_left' => quizSecondsLeft($quiz)
     ];
@@ -98,36 +101,23 @@ if ($method === 'POST') {
 
 try {
     require __DIR__ . '/config.php';
-    loadQuizProgress($pdo);
+    // Result reads do not need to restore or save an unfinished quiz.
+    if ($action !== 'result') loadQuizProgress($pdo);
+} catch (DomainException $e) {
+    sendResponse(409, ['message' => $e->getMessage()]);
 } catch (Throwable $e) {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
-    sendResponse(503, ['message' => 'Saved quizzes are unavailable. Check the profile/progress database migration.']);
+    sendResponse(503, ['message' => 'Saved quizzes are unavailable. Check the connection and apply the shared timer migration in database/schema.sql.']);
 }
 
-// Advance only the displayed round; the player lock serializes duplicate requests.
-if ($action === 'next_round' && $method === 'POST') {
-    $data = readJson();
-    if (!is_int($data->current_round ?? null) || $data->current_round < 1) {
-        sendResponse(422, ['message' => 'Invalid round number.']);
-    }
-    if ((!empty($_SESSION['quiz']) && !$_SESSION['quiz']['completed']) || pendingBonus($pdo)) {
-        sendResponse(409, ['message' => 'Finish your current quiz or Banana Bonus Challenge first.']);
-    }
-    $round = getQuizRoundState($pdo, (int) $_SESSION['player_id']);
-    if ($data->current_round !== $round['current']) {
-        sendResponse(409, ['message' => 'Your round has already changed. Refresh the Dashboard.']);
-    }
-    if (!$round['complete']) {
-        sendResponse(409, ['message' => 'Complete all three difficulties before starting the next round.']);
-    }
-    $stmt = $pdo->prepare('UPDATE users SET current_round = current_round + 1
-        WHERE id = :id AND current_round = :round');
-    $stmt->execute(['id' => $_SESSION['player_id'], 'round' => $round['current']]);
-    if ($stmt->rowCount() !== 1) {
-        sendResponse(409, ['message' => 'Your round has already changed. Refresh the Dashboard.']);
-    }
-    sendResponse(200, ['message' => 'Next round started. Choose a difficulty.',
-        'current_round' => $round['current'] + 1]);
+// Finalise every unanswered question at the shared deadline, without accepting late marks.
+if ($method === 'POST' && in_array($action, ['answer', 'expire', 'pause', 'resume'], true) &&
+    isset($_SESSION['quiz']) && !isset($_SESSION['quiz']['paused_at']) &&
+    microtime(true) >= $_SESSION['quiz']['deadline']) {
+    sendResponse(200, finishQuiz($pdo) + ['correct' => false, 'expired' => true]);
+}
+if ($action === 'expire' && $method === 'POST') {
+    sendResponse(409, ['message' => 'The quiz is not expired.']);
 }
 
 // START QUIZ
@@ -153,15 +143,12 @@ if ($action === 'start' && $method === 'POST') {
         ]);
     }
 
-    // loadQuizProgress holds the player's lock until this request commits.
-    $round = getQuizRoundState($pdo, (int) $_SESSION['player_id']);
-    if ($round['complete']) {
-        sendResponse(409, ['message' => 'Round ' . $round['current']
-            . ' is completed. Click Start Round ' . ($round['current'] + 1) . ' on the Dashboard first.']);
+    $game = getPlayerGameState($pdo, (int) $_SESSION['player_id']);
+    if ($game['complete']) {
+        sendResponse(409, ['message' => 'Game Completed! You have finished Easy, Medium and Hard.']);
     }
-    if (in_array($difficulty, $round['completed'], true)) {
-        sendResponse(409, ['message' => ucfirst($difficulty) . ' is already completed in Round '
-            . $round['current'] . '. Complete the remaining difficulties first.']);
+    if (in_array($difficulty, $game['completed'], true)) {
+        sendResponse(409, ['message' => ucfirst($difficulty) . ' is completed and cannot be played again.']);
     }
 
     // The player lock makes selection, history and progress one atomic update.
@@ -189,12 +176,16 @@ if ($action === 'start' && $method === 'POST') {
     // Reset the Banana challenge when starting a new quiz.
     unset($_SESSION['banana']);
 
+    $now = microtime(true);
     $_SESSION['quiz'] = [
+        'game_id' => $game['game_id'],
         'question_ids' => $selectedIds,
         'difficulty' => $difficulty,
         'index' => 0,
         'score' => 0,
-        'deadline' => microtime(true) + 45,
+        'deadline' => $now + 120,
+        'timing' => ['game_id' => $game['game_id'], 'started_at' => $now, 'question_started_at' => $now, 'answers' => []],
+        'hint_unlocked' => false,
         'paused_at' => null,
         'hint_used' => false,
         'completed' => false
@@ -252,7 +243,11 @@ if (in_array($action, ['pause', 'resume'], true) && $method === 'POST') {
         }
         $_SESSION['quiz']['paused_at'] = $now;
     } elseif ($action === 'resume' && isset($quiz['paused_at'])) {
-        $_SESSION['quiz']['deadline'] += max(0, $now - $quiz['paused_at']);
+        $pauseDuration = max(0, $now - $quiz['paused_at']);
+        $_SESSION['quiz']['deadline'] += $pauseDuration;
+        foreach (['started_at', 'question_started_at'] as $field) {
+            if ($_SESSION['quiz']['timing'][$field] !== null) $_SESSION['quiz']['timing'][$field] += $pauseDuration;
+        }
         $_SESSION['quiz']['paused_at'] = null;
     }
     sendResponse(200, ['question' => currentQuestion($_SESSION['quiz'], $questions)]);
@@ -297,83 +292,49 @@ if ($action === 'answer' && $method === 'POST') {
         sendResponse(422, ['message' => 'Invalid answer.']);
     }
 
-    // PHP checks the real deadline, not the browser timer.
-    $expired = microtime(true) > $quiz['deadline'];
-
-    $correct = !$expired &&
-               $answer !== null &&
-               $answer === $item['answer'];
-
-    $newScore = $quiz['score'] + ($correct ? 1 : 0);
-    $nextIndex = $quiz['index'] + 1;
-
-    // FINAL QUESTION: save the result once.
-    if ($nextIndex === 4) {
-
-        try {
-            $stmt = $pdo->prepare(
-                'INSERT INTO quiz_results
-                 (user_id, difficulty, score, result_status, hint_used)
-                 VALUES (:user_id, :difficulty, :score, :status, :used) RETURNING *'
-            );
-
-            $stmt->execute([
-                'user_id' => $_SESSION['player_id'],
-                'difficulty' => $quiz['difficulty'],
-                'score' => $newScore,
-                'status' => $newScore >= 3 ? 'passed' : ($newScore === 2 ? 'bonus_pending' : 'not_passed'),
-                'used' => isset($quiz['hint_used']) ? ($quiz['hint_used'] ? 'true' : 'false') : null
-            ]);
-            $savedResult = $stmt->fetch(PDO::FETCH_ASSOC);
-
-        } catch (Throwable $e) {
-            error_log($e->getMessage());
-
-            sendResponse(500, [
-                'message' => 'Could not save your result.'
-            ]);
-        }
-
-        $_SESSION['quiz']['score'] = $newScore;
-        $_SESSION['quiz']['index'] = 4;
-        $_SESSION['quiz']['completed'] = true;
-        unset($_SESSION['banana'], $_SESSION['quiz']['hint_unlocked']);
-
-        sendResponse(200, publicQuizResult($savedResult) + [
-            'correct' => $correct,
-            'expired' => $expired
-        ]);
+    $now = microtime(true);
+    // Check again after reading/validating the request.
+    if ($now >= $quiz['deadline']) {
+        sendResponse(200, finishQuiz($pdo) + ['correct' => false, 'expired' => true]);
     }
-
-    // Move to the next question.
-    unset($_SESSION['banana'], $_SESSION['quiz']['hint_unlocked']);
-    $_SESSION['quiz']['score'] = $newScore;
-    $_SESSION['quiz']['index'] = $nextIndex;
-    $_SESSION['quiz']['deadline'] = microtime(true) + 45;
-
+    $correct = $answer !== null && $answer === $item['answer'];
+    $_SESSION['quiz']['score'] += $correct ? 1 : 0;
+    recordQuizAnswer($_SESSION['quiz'], $correct ? 'correct' : 'wrong', $now);
+    if ($_SESSION['quiz']['index'] === 4) {
+        sendResponse(200, finishQuiz($pdo) + ['correct' => $correct, 'expired' => false]);
+    }
+    // Keep the shared deadline and the consumed hint opportunity between questions.
     sendResponse(200, [
-        'completed' => false,
-        'correct' => $correct,
-        'expired' => $expired,
-        'score' => $newScore,
-        'question' => currentQuestion(
-            $_SESSION['quiz'],
-            $questions
-        )
+        'completed' => false, 'correct' => $correct, 'expired' => false,
+        'score' => $_SESSION['quiz']['score'],
+        'question' => currentQuestion($_SESSION['quiz'], $questions)
     ]);
 }
 
 // GET FINAL RESULT
 if ($action === 'result' && $method === 'GET') {
     $resultId = $_GET['result_id'] ?? null;
-    if ($resultId !== null && (!ctype_digit($resultId) || (int) $resultId < 1)) {
+    if ($resultId !== null && (!is_string($resultId) || !ctype_digit($resultId) || (int) $resultId < 1)) {
         sendResponse(422, ['message' => 'Invalid result.']);
     }
-    $stmt = $pdo->prepare('SELECT * FROM quiz_results WHERE user_id = :id'
-        . ($resultId !== null ? ' AND id = :result' : '')
-        . ' ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 1');
+    $gameId = $_GET['game_id'] ?? null;
+    $difficulty = $_GET['difficulty'] ?? null;
+    if (($gameId !== null && (!is_string($gameId) || !ctype_digit($gameId) || (int) $gameId < 1)) ||
+        ($difficulty !== null && (!is_string($difficulty) || !isset($questions[$difficulty]))) ||
+        ($resultId === null && $difficulty === null)) {
+        sendResponse(422, ['message' => 'Specify a valid difficulty or result ID and game.']);
+    }
+    // An explicit result ID identifies a historical result. Otherwise default to this game only.
+    $sql = 'SELECT * FROM quiz_results WHERE user_id = :id';
     $args = ['id' => $_SESSION['player_id']];
-    if ($resultId !== null) $args['result'] = (int) $resultId;
+    if ($resultId !== null) { $sql .= ' AND id = :result'; $args['result'] = (int) $resultId; }
+    if ($gameId !== null) { $sql .= ' AND game_id = :game'; $args['game'] = (int) $gameId; }
+    elseif ($resultId === null) {
+        $sql .= ' AND game_id = (SELECT current_game FROM users WHERE id = :player)';
+        $args['player'] = $_SESSION['player_id'];
+    }
+    if ($difficulty !== null) { $sql .= ' AND difficulty = :difficulty'; $args['difficulty'] = $difficulty; }
+    $stmt = $pdo->prepare($sql . ' ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 1');
     $stmt->execute($args);
     $result = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$result) {
