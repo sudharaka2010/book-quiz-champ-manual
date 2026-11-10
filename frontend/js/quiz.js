@@ -38,6 +38,37 @@ const bonusSection = document.getElementById('bonusSection');
 const bonusForm = document.getElementById('bonusForm');
 const bonusMessage = document.getElementById('bonusMessage');
 const startBonusButton = document.getElementById('startBonus');
+let selectedBananaDigit = null;
+
+// Hint and bonus puzzles share the same single-digit selection.
+document.querySelectorAll('.banana-digits').forEach(group => {
+    for (let digit = 0; digit <= 9; digit++) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'banana-digit';
+        button.textContent = digit;
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => {
+            if (button.disabled) return;
+            resetBananaSelection();
+            selectedBananaDigit = digit;
+            button.classList.add('selected');
+            button.setAttribute('aria-pressed', 'true');
+            group.closest('form').querySelector('[type="submit"]').disabled = false;
+        });
+        group.appendChild(button);
+    }
+});
+
+function resetBananaSelection() {
+    selectedBananaDigit = null;
+    document.querySelectorAll('.banana-digit').forEach(button => {
+        button.classList.remove('selected');
+        button.setAttribute('aria-pressed', 'false');
+    });
+    bananaSubmit.disabled = true;
+    document.getElementById('bonusSubmit').disabled = true;
+}
 
 function showFeedback(element, text = "", kind = "") {
     element.textContent = text;
@@ -49,9 +80,9 @@ function updatePlayControls() {
     const locked = busy || pauseBusy || paused;
     document.querySelectorAll(".answer-option").forEach(button => button.disabled = locked);
     submitButton.disabled = locked || selectedAnswer === null;
-    hintButton.disabled = locked || hintBusy || Boolean(hintText.textContent) || Date.now() >= deadline;
-    bananaSubmit.disabled = hintButton.disabled;
-    document.getElementById("bananaAnswer").disabled = locked || hintBusy;
+    hintButton.disabled = locked || hintBusy || currentQuestion?.hint_available === false || Boolean(hintText.textContent) || Date.now() >= deadline;
+    bananaSubmit.disabled = hintButton.disabled || selectedBananaDigit === null;
+    bananaForm.querySelectorAll('.banana-digit').forEach(button => button.disabled = hintButton.disabled);
     pauseButton.disabled = !currentQuestion || busy || hintBusy || pauseBusy;
     pauseButton.textContent = paused ? "Resume Quiz" : "Pause Quiz";
     pauseStatus.textContent = paused ? "Quiz Paused — Your progress is saved." : "";
@@ -72,6 +103,7 @@ function applyQuestionClock(question) {
 }
 
 function syncBananaState(result) {
+    if (currentQuestion && typeof result.hint_available === "boolean") currentQuestion.hint_available = result.hint_available;
     if (typeof result.submission_token === "string") bananaSubmissionToken = result.submission_token;
     if (result.paused === true) {
         paused = true;
@@ -149,6 +181,7 @@ function showQuestion(question, feedback = "") {
     showFeedback(bananaMessage);
     showFeedback(answerFeedback);
     bananaForm.reset();
+    resetBananaSelection();
     selectedAnswer = null;
     busy = false;
 
@@ -205,7 +238,7 @@ function updateTimer() {
     );
 
     timerText.textContent =
-        "00:" + String(seconds).padStart(2, "0");
+        String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0");
 
     if (seconds === 0 && !paused) {
         clearInterval(timer);
@@ -233,7 +266,7 @@ async function submitAnswer(answer) {
     showFeedback(answerFeedback, "Checking answer...");
 
     try {
-        const result = await api("answer", {
+        const result = await api(answer === null && Date.now() >= deadline ? "expire" : "answer", {
             question_id: currentQuestion.id,
             answer: answer
         });
@@ -256,6 +289,17 @@ async function submitAnswer(answer) {
         showQuestion(result.question);
 
     } catch (error) {
+        if (error.status === 404 || error.status === 409) {
+            try {
+                const saved = await api('question');
+                if (saved.completed) showResult(saved);
+                else showQuestion(saved.question);
+                return;
+            } catch (recoveryError) {
+                try { showResult(await api('result&difficulty=' + encodeURIComponent(difficulty))); return; }
+                catch (resultError) { /* Keep the original error visible. */ }
+            }
+        }
         if (error.result?.question?.paused) {
             showQuestion(error.result.question);
             return;
@@ -267,7 +311,7 @@ async function submitAnswer(answer) {
         updatePlayControls();
         submitButton.disabled = false;
         submitButton.textContent = "Retry Submission";
-        hintButton.disabled = hintBusy || Boolean(hintText.textContent) || Date.now() >= deadline;
+        hintButton.disabled = hintBusy || currentQuestion?.hint_available === false || Boolean(hintText.textContent) || Date.now() >= deadline;
 
         if (Date.now() >= deadline) {
             selectedAnswer = null;
@@ -296,6 +340,7 @@ function showResult(result) {
             : "Not Passed. You can practise and try again.";
 
     if (bonusResultId !== result.result_id) {
+        resetBananaSelection();
         bonusToken = '';
         bonusForm.hidden = true;
         showFeedback(bonusMessage);
@@ -305,6 +350,7 @@ function showResult(result) {
     document.getElementById('bonusAttempts').textContent = `${result.bonus_attempts} of 3 attempts used`;
     // Preserve the saved result across refresh without starting a new quiz.
     params.set('result', String(result.result_id));
+    params.set('game', String(result.game_id));
     params.delete('bonus');
     params.delete('resume');
     window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
@@ -334,7 +380,9 @@ async function startQuiz() {
 
         const savedResultId = params.get('bonus') || params.get('result');
         if (savedResultId) {
-            showResult(await api('result&result_id=' + encodeURIComponent(savedResultId)));
+            showResult(await api('result&result_id=' + encodeURIComponent(savedResultId)
+                + '&difficulty=' + encodeURIComponent(difficulty)
+                + (params.has('game') ? '&game_id=' + encodeURIComponent(params.get('game')) : '')));
             return;
         }
 
@@ -360,10 +408,10 @@ async function startQuiz() {
                 else showQuestion(saved.question);
                 return;
             } catch (error) {
-                if (![404, 409].includes(error.status)) throw error;
+                if (error.status !== 404 && !(error.status === 409 && error.message === 'Quiz completed. View your result.')) throw error;
             }
             try {
-                const result = await api("result");
+                const result = await api("result&difficulty=" + encodeURIComponent(difficulty));
                 if (result.difficulty === difficulty) {
                     showResult(result);
                     return;
@@ -409,6 +457,7 @@ async function requestHint(action, details = {}) {
         }, "banana");
         // Ignore a response belonging to a question that has already ended.
         if (version !== questionVersion || busy) return;
+        if (result.completed) { showResult(result); return; }
         const incorrect = action === "check" && result.correct === false;
         showFeedback(bananaMessage, incorrect
             ? "\u2715 Incorrect Answer\nIncorrect Banana answer — 10 seconds deducted from your timer."
@@ -425,6 +474,7 @@ async function requestHint(action, details = {}) {
                 }
             }
         } else if (result.question) {
+            resetBananaSelection();
             const image = document.getElementById("bananaImage");
             image.src = result.question;
             bananaSection.hidden = false;
@@ -439,7 +489,6 @@ async function requestHint(action, details = {}) {
         if (version === questionVersion) {
             hintBusy = false;
             hintButton.disabled = busy || Boolean(hintText.textContent) || Date.now() >= deadline;
-            bananaSubmit.disabled = busy || Boolean(hintText.textContent) || Date.now() >= deadline;
             updatePlayControls();
         }
     }
@@ -452,12 +501,14 @@ async function setQuizPaused(shouldPause) {
     updatePlayControls();
     try {
         const result = await api(shouldPause ? "pause" : "resume", { question_id: currentQuestion.id });
+        if (result.completed) { showResult(result); return true; }
         applyQuestionClock(result.question);
         return result.question.paused === shouldPause;
     } catch (error) {
         // Recover the authoritative state if a response was lost or time expired.
         try {
             const result = error.result?.question ? error.result : await api("question");
+            if (result.completed) { showResult(result); return false; }
             if (result.question.id === currentQuestion.id) applyQuestionClock(result.question);
             else showQuestion(result.question);
         } catch (recoveryError) {
@@ -492,8 +543,8 @@ document.querySelectorAll(".dashboard-link").forEach(link => {
 hintButton.addEventListener("click", () => requestHint("get"));
 bananaForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (!bananaForm.reportValidity()) return;
-    requestHint("check", { answer: Number(document.getElementById("bananaAnswer").value) });
+    if (bananaSubmit.disabled || selectedBananaDigit === null) return;
+    requestHint("check", { answer: selectedBananaDigit });
 });
 document.getElementById("bananaImage").addEventListener("error", () => {
     showFeedback(bananaMessage, "Puzzle image unavailable. You can continue the IT quiz.", "error");
@@ -501,18 +552,21 @@ document.getElementById("bananaImage").addEventListener("error", () => {
 
 async function requestBonus(action) {
     if (bonusBusy || !bonusResultId) return;
+    if (action === 'bonus_check' && selectedBananaDigit === null) return;
     bonusBusy = true;
     startBonusButton.disabled = true;
     document.getElementById('bonusSubmit').disabled = true;
+    bonusForm.querySelectorAll('.banana-digit').forEach(button => button.disabled = true);
     showFeedback(bonusMessage, action === 'bonus_get' ? 'Loading bonus puzzle...' : 'Checking bonus answer...');
     try {
         const result = await api(action, {
             result_id: bonusResultId, submission_token: bonusToken,
-            answer: Number(document.getElementById('bonusAnswer').value)
+            answer: selectedBananaDigit
         }, 'banana');
         showResult(result);
         if (result.submission_token) bonusToken = result.submission_token;
         if (result.question) {
+            resetBananaSelection();
             document.getElementById('bonusImage').src = result.question;
             bonusForm.hidden = false;
             startBonusButton.textContent = 'Reopen Bonus Challenge';
@@ -524,13 +578,14 @@ async function requestBonus(action) {
     } finally {
         bonusBusy = false;
         startBonusButton.disabled = false;
-        document.getElementById('bonusSubmit').disabled = false;
+        document.getElementById('bonusSubmit').disabled = selectedBananaDigit === null;
+        bonusForm.querySelectorAll('.banana-digit').forEach(button => button.disabled = false);
     }
 }
 startBonusButton.addEventListener('click', () => requestBonus('bonus_get'));
 bonusForm.addEventListener('submit', event => {
     event.preventDefault();
-    if (bonusForm.reportValidity()) requestBonus('bonus_check');
+    if (!document.getElementById('bonusSubmit').disabled) requestBonus('bonus_check');
 });
 document.getElementById('bonusImage').addEventListener('error', () => {
     bonusForm.hidden = true;

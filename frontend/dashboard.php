@@ -18,58 +18,68 @@ $name = htmlspecialchars(
     'UTF-8'
 );
 function escapeDashboard(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
+$replayError = '';
+if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(32));
 try {
     require __DIR__ . '/../backend/config.php';
     $player = getPlayerProfile($pdo);
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        $token = $_POST['csrf'] ?? '';
+        if (!is_string($token) || !hash_equals($_SESSION['csrf'], $token)) {
+            http_response_code(403);
+            exit('Invalid security token. Reload the dashboard.');
+        }
+        $expectedGame = $_POST['game_id'] ?? '';
+        if (($_POST['action'] ?? '') !== 'replay' || !is_string($expectedGame) ||
+            !ctype_digit($expectedGame) || (int) $expectedGame < 1) {
+            http_response_code(400);
+            exit('Invalid replay request.');
+        }
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare('SELECT pg_advisory_xact_lock(7241, :id)');
+        $stmt->execute(['id' => $_SESSION['player_id']]);
+        try {
+            replayPlayerGame($pdo, (int) $expectedGame);
+            $pdo->commit();
+            unset($_SESSION['quiz'], $_SESSION['banana']);
+            header('Location: dashboard.php', true, 303);
+            exit;
+        } catch (InvalidArgumentException $e) {
+            $pdo->rollBack();
+            http_response_code(409);
+            $replayError = $e->getMessage();
+        }
+    }
     $name = escapeDashboard($player['name']);
-    $stmt = $pdo->prepare('SELECT COUNT(*) AS completed,
-        COUNT(*) FILTER (WHERE score >= 3 OR result_status = \'bonus_passed\') AS passed,
-        COALESCE(MAX(score), 0) AS best,
-        COUNT(DISTINCT difficulty) FILTER (WHERE score >= 3 OR result_status = \'bonus_passed\') AS passed_levels,
-        COUNT(*) FILTER (WHERE score >= 3 AND hint_used IS FALSE) AS no_hints_passes,
-        COUNT(*) FILTER (WHERE difficulty = \'easy\' AND (score >= 3 OR result_status = \'bonus_passed\')) AS easy_passed,
-        COUNT(*) FILTER (WHERE difficulty = \'medium\' AND (score >= 3 OR result_status = \'bonus_passed\')) AS medium_passed,
-        COUNT(*) FILTER (WHERE difficulty = \'hard\' AND (score >= 3 OR result_status = \'bonus_passed\')) AS hard_passed,
-        COUNT(*) FILTER (WHERE difficulty = \'easy\') AS easy_completed,
-        COUNT(*) FILTER (WHERE difficulty = \'medium\') AS medium_completed,
-        COUNT(*) FILTER (WHERE difficulty = \'hard\') AS hard_completed
-        FROM quiz_results WHERE user_id = :id');
-    $stmt->execute(['id' => $_SESSION['player_id']]);
-    $stats = $stmt->fetch(PDO::FETCH_ASSOC);
-    $round = getQuizRoundState($pdo, (int) $_SESSION['player_id']);
-    $passedRounds = $round['passed_rounds'];
+    $game = getPlayerGameState($pdo, (int) $_SESSION['player_id']);
     $stmt = $pdo->prepare('SELECT COALESCE(SUM(points), 0) FROM banana_rewards WHERE user_id = :id');
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $bananaPoints = (int) $stmt->fetchColumn();
-    // The nth completion of each difficulty fills that difficulty in round n.
-    // Format the stored wall-clock timestamp without applying PHP's timezone.
-    $stmt = $pdo->prepare('SELECT difficulty, score, completed_at,
-        COALESCE(result_status, CASE WHEN score >= 3 THEN \'passed\' ELSE \'not_passed\' END) AS result_status,
-        round_no,
-        TO_CHAR(completed_at, \'DD Mon YYYY\') AS completed_date,
-        TO_CHAR(completed_at, \'FMHH12:MI AM\') AS completed_time
-        FROM (' . quizRoundResultsSql(true) . ') AS round_results
-        ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 3');
+    $stmt = $pdo->prepare("SELECT difficulty, score, completed_at,
+        COALESCE(result_status, CASE WHEN score >= 3 THEN 'passed' ELSE 'not_passed' END) AS result_status,
+        TO_CHAR(completed_at, 'DD Mon YYYY') AS completed_date,
+        TO_CHAR(completed_at, 'FMHH12:MI AM') AS completed_time
+        FROM quiz_results WHERE user_id = :id
+        ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 3");
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    $stmt = $pdo->prepare('SELECT difficulty, question_index, deadline, paused_at FROM quiz_progress WHERE user_id = :id');
-    $stmt->execute(['id' => $_SESSION['player_id']]);
-    $progress = $stmt->fetch(PDO::FETCH_ASSOC);
+    $progress = $game['progress'];
     $remainingSeconds = $progress ? (int) ceil(quizSecondsLeft($progress)) : 0;
     $stmt = $pdo->prepare("SELECT id, difficulty, bonus_attempts FROM quiz_results
         WHERE user_id = :id AND result_status = 'bonus_pending' ORDER BY completed_at, id LIMIT 1");
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $pendingBonus = $stmt->fetch(PDO::FETCH_ASSOC);
-    $activeDifficulty = $progress['difficulty'] ?? $pendingBonus['difficulty'] ?? null;
+    $activeDifficulty = $pendingBonus['difficulty'] ?? $progress['difficulty'] ?? null;
     $achievements = [
-        'First Quiz' => $stats['completed'] > 0,
-        'First Pass' => $stats['passed'] > 0,
-        'Perfect Score' => $stats['best'] == 4,
-        'All Levels' => $stats['passed_levels'] == 3,
-        'No Hints Pass' => $stats['no_hints_passes'] > 0
+        'First Quiz' => count($game['completed']) > 0,
+        'First Pass' => $game['passed'] > 0,
+        'Perfect Score' => $game['best'] === 4,
+        'All Levels' => $game['complete'],
+        'No Hints Pass' => $game['no_hints_passes'] > 0
     ];
     $topPlayers = getLeaderboard($pdo, 'overall_points', 3);
 } catch (Throwable $e) {
+    if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
     http_response_code(503);
     exit('Dashboard unavailable. Check the database schema and required migration.');
 }
@@ -107,9 +117,10 @@ try {
         </section>
 
         <section class="player-stats" aria-label="Quiz statistics">
-            <p><strong><?= (int) $stats['completed'] ?></strong>Completed</p>
-            <p><strong><?= (int) $stats['passed'] ?></strong>Passed</p>
-            <p><strong><?= $stats['completed'] ? (int) $stats['best'] . '/4' : '&#8212;' ?></strong>Best Score</p>
+            <p><strong><?= count($game['completed']) ?>/3</strong>Completed Difficulties</p>
+            <p><strong><?= $game['passed'] ?></strong>Passed Quizzes</p>
+            <p><strong><?= $game['best'] === null ? '&#8212;' : $game['best'] . '/4' ?></strong>Best Quiz Score</p>
+            <p><strong><?= $game['overall_points'] ?></strong>Overall Points<?= $game['complete'] && !$pendingBonus ? ' (Final)' : '' ?></p>
             <p><strong><?= $bananaPoints ?></strong>Banana Points</p>
         </section>
 
@@ -117,17 +128,19 @@ try {
             <div class="dashboard-gameplay">
                 <section class="dashboard-panel">
                     <h3>Continue Playing</h3>
-                    <?php if ($progress): ?>
+                    <?php if ($pendingBonus): ?>
+                        <p><?= escapeDashboard(ucfirst($pendingBonus['difficulty'])) ?> · Score 2/4 · Bonus pending</p>
+                        <p><?= (int) $pendingBonus['bonus_attempts'] ?> of 3 attempts used</p>
+                        <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($pendingBonus['difficulty']) ?>&amp;bonus=<?= (int) $pendingBonus['id'] ?>">Resume Bonus Challenge</a>
+                    <?php elseif ($game['progress_conflict']): ?>
+                        <p role="alert"><?= escapeDashboard($game['conflict_message']) ?></p>
+                    <?php elseif ($progress): ?>
                         <p><?= escapeDashboard(ucfirst($progress['difficulty'])) ?> &middot; Question <?= (int) $progress['question_index'] + 1 ?> of 4</p>
                         <p><strong><?= $progress['paused_at'] !== null ? 'Paused' : 'In progress' ?></strong>
                             &middot; <?= sprintf('%02d:%02d', intdiv($remainingSeconds, 60), $remainingSeconds % 60) ?> remaining</p>
                         <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($progress['difficulty']) ?>&amp;resume=1">Resume Quiz</a>
-                    <?php elseif ($pendingBonus): ?>
-                        <p><?= escapeDashboard(ucfirst($pendingBonus['difficulty'])) ?> · Score 2/4 · Bonus pending</p>
-                        <p><?= (int) $pendingBonus['bonus_attempts'] ?> of 3 attempts used</p>
-                        <a class="quiz-link quiz-secondary" href="quiz.html?difficulty=<?= escapeDashboard($pendingBonus['difficulty']) ?>&amp;bonus=<?= (int) $pendingBonus['id'] ?>">Resume Bonus Challenge</a>
                     <?php else: ?>
-                        <p>No unfinished quiz. Choose a difficulty to start playing.</p>
+                        <p><?= $game['complete'] ? 'All difficulties are completed. View your results or the leaderboard.' : 'No unfinished quiz. Choose a difficulty to start playing.' ?></p>
                     <?php endif; ?>
                 </section>
                 <section class="dashboard-panel">
@@ -135,9 +148,9 @@ try {
                         <h3>IT Quiz Book</h3>
                         <button type="button" id="howToPlayButton" class="quiz-secondary" aria-haspopup="dialog" aria-controls="howToPlayDialog">How to Play</button>
                     </div>
-                    <p>Current Round <strong><?= $round['current'] ?></strong> &middot; <?= count($round['completed']) ?>/3 Completed</p>
-                    <?php if ($round['complete']): ?>
-                        <p class="round-complete-message" role="status">Round <?= $round['current'] ?> completed! Start the next round when you're ready.</p>
+                    <?php if ($replayError): ?><p class="quiz-feedback error" role="alert"><?= escapeDashboard($replayError) ?></p><?php endif; ?>
+                    <?php if ($game['complete'] && !$activeDifficulty): ?>
+                        <p class="game-complete-message" role="status">Game Completed!</p>
                     <?php else: ?>
                         <p><?= $activeDifficulty ? 'Finish your current quiz or bonus before starting another difficulty.' : 'Choose a difficulty, then click Start Quiz.' ?></p>
                     <?php endif; ?>
@@ -149,16 +162,13 @@ try {
                             <?php foreach (['easy' => 'Easy', 'medium' => 'Medium', 'hard' => 'Hard'] as $value => $label): ?>
                                 <?php
                                     $active = $activeDifficulty === $value;
-                                    $completed = in_array($value, $round['completed'], true);
-                                    $state = $active ? 'active quiz' : ($completed ? 'completed' : ($activeDifficulty ? 'locked' : 'available'));
+                                    $completed = in_array($value, $game['completed'], true);
+                                    $state = $active ? 'in progress' : ($completed ? 'completed' : ($activeDifficulty ? 'locked' : 'available'));
                                 ?>
-                                <button type="button" class="quiz-link difficulty-choice<?= $completed ? ' difficulty-completed' : '' ?>" data-difficulty="<?= $value ?>" data-completed="<?= $completed ? 'true' : 'false' ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label . ', ' . $state ?>" <?= $activeDifficulty || $completed ? 'disabled' : '' ?>><span class="difficulty-label"><?= $label ?><?php if ($completed): ?><small>Completed</small><?php endif; ?></span><span class="difficulty-icon" aria-hidden="true"><?= $active || $completed ? '&#10003;' : ($activeDifficulty ? '&#128274;' : '') ?></span></button>
+                                <button type="button" class="quiz-link difficulty-choice<?= $completed ? ' difficulty-completed' : '' ?>" data-difficulty="<?= $value ?>" data-completed="<?= $completed ? 'true' : 'false' ?>" aria-pressed="<?= $active ? 'true' : 'false' ?>" aria-label="<?= $label . ', ' . $state ?>" <?= $activeDifficulty || $completed ? 'disabled' : '' ?>><span class="difficulty-label"><?= $label ?><small><?= $active ? 'In Progress' : ($completed ? 'Completed' : 'Available') ?></small></span><span class="difficulty-icon" aria-hidden="true"><?= $active || $completed ? '&#10003;' : ($activeDifficulty ? '&#128274;' : '') ?></span></button>
                             <?php endforeach; ?>
                         </div>
-                        <?php if ($round['complete'] && !$activeDifficulty): ?>
-                            <button type="button" id="nextRoundButton" data-round="<?= $round['current'] ?>">Start Round <?= $round['current'] + 1 ?></button>
-                            <p id="nextRoundStatus" role="status" aria-live="polite"></p>
-                        <?php elseif (!$activeDifficulty): ?>
+                        <?php if (!$activeDifficulty && !$game['complete']): ?>
                             <div class="difficulty-actions">
                                 <button type="button" id="clearDifficulty" class="quiz-secondary" disabled>Clear Selection</button>
                                 <button type="submit" id="startQuizButton" disabled>Start Quiz</button>
@@ -166,11 +176,21 @@ try {
                             <p id="difficultyStatus" role="status" aria-live="polite"></p>
                         <?php endif; ?>
                     </form>
+                    <?php if ($game['complete'] && !$activeDifficulty): ?>
+                        <form class="replay-section" method="post" action="dashboard.php">
+                            <p><strong>Ready to play again?</strong></p>
+                            <p>Your previous results will be saved.</p>
+                            <input type="hidden" name="action" value="replay">
+                            <input type="hidden" name="csrf" value="<?= escapeDashboard($_SESSION['csrf']) ?>">
+                            <input type="hidden" name="game_id" value="<?= $game['game_id'] ?>">
+                            <button type="submit" class="quiz-link"><span aria-hidden="true">&#8634;</span> Replay Game</button>
+                        </form>
+                    <?php endif; ?>
                 </section>
                 <section class="dashboard-panel">
                     <h3>&#127942; Top 3 Players</h3>
                     <?php if (!$topPlayers): ?>
-                        <p>No rankings yet. Complete a quiz or earn Banana points to join!</p>
+                        <p>No rankings yet. Complete a game or earn Banana points to join!</p>
                     <?php else: ?>
                         <ol class="leaderboard-preview">
                             <?php foreach ($topPlayers as $index => $leader): ?>
@@ -190,19 +210,12 @@ try {
             <div class="dashboard-overview">
                 <section class="dashboard-panel">
                     <h3>Recent Results</h3>
-                    <dl class="completion-counts" aria-label="Completed attempts by difficulty">
-                        <?php foreach (['easy' => 'Easy', 'medium' => 'Medium', 'hard' => 'Hard'] as $value => $label): ?>
-                            <div data-difficulty="<?= $value ?>"><dt><?= $label ?>:</dt><dd><?= (int) $stats[$value . '_completed'] ?></dd></div>
-                        <?php endforeach; ?>
-                    </dl>
-                    <p>Passed rounds: <strong><?= $passedRounds ?></strong> · Current round: <?= $round['current'] ?></p>
                     <?php if (!$results): ?><p>No completed quizzes yet.</p><?php else: ?>
                         <div class="results-scroll" role="region" aria-label="Recent quiz results" tabindex="0">
                         <table class="results-table">
-                            <thead><tr><th scope="col">Round</th><th scope="col">Level</th><th scope="col">Score</th><th scope="col">Result</th><th scope="col">Completed</th></tr></thead>
+                            <thead><tr><th scope="col">Level</th><th scope="col">Score</th><th scope="col">Result</th><th scope="col">Completed</th></tr></thead>
                             <tbody><?php foreach ($results as $result): ?>
                                 <tr>
-                                    <td><?= (int) $result['round_no'] ?></td>
                                     <td><?= escapeDashboard(ucfirst($result['difficulty'])) ?></td>
                                     <td><?= (int) $result['score'] ?>/4</td>
                                     <td><span class="result-status <?= in_array($result['result_status'], ['passed', 'bonus_passed'], true) ? 'passed' : 'not-passed' ?>"><?= escapeDashboard(['passed' => '✓ Passed', 'bonus_passed' => '✓ Bonus Passed', 'bonus_pending' => 'Bonus Pending', 'not_passed' => '✗ Not Passed'][$result['result_status']]) ?></span></td>
@@ -211,7 +224,7 @@ try {
                             <?php endforeach; ?></tbody>
                         </table>
                         </div>
-                        <p class="results-note">Each level's nth attempt belongs to round n, including older repeats. Resolved results complete a level; passed rounds require all three levels to pass. Times shown as recorded.</p>
+                        <p class="results-note">View All Results shows your saved results grouped by game, including legacy attempts.</p>
                     <?php endif; ?>
                     <a class="quiz-link results-history-link" href="results.php">View All Results</a>
                 </section>
@@ -233,13 +246,14 @@ try {
         <h2 id="howToPlayTitle">How to Play</h2>
         <ol>
             <li>Choose any available difficulty: Easy, Medium or Hard. Click <strong>Start Quiz</strong> when ready.</li>
-            <li>Answer four IT questions. Each has a 45-second timer, and each correct answer earns one quiz point.</li>
+            <li>Answer four IT questions. All four share one two-minute timer. Each correct answer earns one quiz point; unanswered questions score zero when time runs out.</li>
             <li>Score 3/4 or 4/4 to pass normally. A score of 2/4 unlocks a <strong>Banana Bonus Challenge</strong> with up to three attempts.</li>
             <li>Solve the bonus to earn Bonus Passed. Your score stays 2/4; the bonus does not award Banana points.</li>
-            <li>During a question, use <strong>Get Hint</strong> and solve a Banana puzzle to unlock its hint and earn 10 Banana points once. The timer keeps running; each wrong puzzle answer deducts 10 seconds.</li>
+            <li>Each difficulty has one normal Banana hint opportunity. Opening <strong>Get Hint</strong> records Hint Used and removes the no-hints reward. Solve its puzzle during the selected question to record Hint Unlocked and earn 10 Banana points. The timer keeps running; each wrong puzzle answer deducts 10 seconds.</li>
             <li>Click <strong>Pause Quiz</strong> or <strong>Back to Dashboard</strong> to pause and save your progress. Use Resume Quiz to continue.</li>
-            <li>Complete each difficulty once, in any order, to finish a round. Passed, Bonus Passed and Not Passed all count; a pending bonus must be resolved first.</li>
-            <li>A passed round needs passes at all three difficulties. When a round is complete, click <strong>Start Round N</strong> to begin the next round, then choose a difficulty.</li>
+            <li>Play Easy, Medium and Hard once per game, in any order. Passed, Bonus Passed and Not Passed complete a difficulty; a pending bonus must be resolved first.</li>
+            <li>Normal passes earn 10/15/20 overall points for Easy/Medium/Hard. A perfect score adds 5, and a normal pass without hints adds 5. Bonus passes earn 5/8/10. Banana points are separate.</li>
+            <li>After all three difficulties are completed, click <strong>Replay Game</strong> to unlock a fresh game. Previous results stay saved. The leaderboard uses your highest-scoring completed game.</li>
             <li>Review Recent Results, <strong>View All Results</strong> and the leaderboard from your Dashboard.</li>
         </ol>
         <button type="button" id="closeHowToPlay">Close</button>
@@ -265,6 +279,7 @@ try {
                 const completed = button.dataset.completed === 'true';
                 const locked = Boolean(selectedDifficulty) && !selected;
                 const label = button.dataset.difficulty[0].toUpperCase() + button.dataset.difficulty.slice(1);
+                button.querySelector('.difficulty-label small').textContent = completed ? 'Completed' : selected ? 'Selected' : 'Available';
                 button.setAttribute('aria-pressed', String(selected));
                 button.setAttribute('aria-label', label + (completed ? ', completed' : selected ? ', selected' : locked ? ', locked' : ', available'));
                 button.querySelector('.difficulty-icon').textContent = completed || selected ? '\u2713' : locked ? '\uD83D\uDD12' : '';
@@ -317,36 +332,6 @@ try {
                         : error.message || 'Could not start the quiz. Please try again.';
                     startingQuiz = false;
                     updateDifficultyControls();
-                }
-            });
-        }
-        const nextRoundButton = document.getElementById('nextRoundButton');
-        if (nextRoundButton) {
-            nextRoundButton.addEventListener('click', async () => {
-                if (nextRoundButton.disabled) return;
-                nextRoundButton.disabled = true;
-                const status = document.getElementById('nextRoundStatus');
-                status.textContent = 'Starting next round...';
-                try {
-                    const token = await getCsrfToken();
-                    const response = await fetch('../backend/quiz.php?action=next_round', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-                        body: JSON.stringify({ current_round: Number(nextRoundButton.dataset.round) })
-                    });
-                    const result = await response.json();
-                    if (response.status === 401) {
-                        window.location.href = 'login.html';
-                        return;
-                    }
-                    if (response.status === 409 || response.ok) {
-                        window.location.reload();
-                        return;
-                    }
-                    throw new Error(result.message || 'Could not start the next round.');
-                } catch (error) {
-                    status.textContent = error.message || 'Could not confirm the next round. Refresh and try again.';
-                    nextRoundButton.disabled = false;
                 }
             });
         }
