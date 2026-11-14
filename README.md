@@ -143,6 +143,10 @@ Mailpit is used for local email testing and is not a production email service. T
 
 Third-party services and libraries used by the project include the Banana API and PHPMailer.
 
+## AI Usage and Attribution
+
+OpenAI ChatGPT and Codex were used to assist with project development, including understanding programming concepts, planning, implementing or improving source code, debugging and reviewing code, where applicable. AI-assisted implementation was incorporated into Book Quiz Champ. Git and GitHub were used to manage development history. Relevant AI-generated or adapted source-code contributions are acknowledged through comments where they can be reliably identified; no section-specific attribution has been added where its origin could not be verified.
+
 ## Author
 
 Developed for the BSc (Hons) Software Engineering programme at the University of Bedfordshire.
