@@ -21,7 +21,7 @@ function readInput(): array
 {
     $contentType = trim($_SERVER['CONTENT_TYPE'] ?? '');
 
-    if (!preg_match('/^application\/json(?:\s*;\s*[a-z0-9!#$%&\'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&\'*+.^_`|~-]+|"[^"\\\\]*"))(?:\s*;\s*[a-z0-9!#$%&\'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&\'*+.^_`|~-]+|"[^"\\\\]*"))*\s*$/i', $contentType)) {
+    if (!preg_match('/^application\/json(?:\s*;\s*[a-z0-9!#$%&\'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&\'*+.^_`|~-]+|"[^"\\\\]*"))?(?:\s*;\s*[a-z0-9!#$%&\'*+.^_`|~-]+\s*=\s*(?:[a-z0-9!#$%&\'*+.^_`|~-]+|"[^"\\\\]*"))*\s*$/i', $contentType)) {
         reply(415, 'JSON is required.');
     }
 

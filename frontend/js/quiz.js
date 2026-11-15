@@ -315,6 +315,10 @@ async function submitAnswer(answer) {
 
         if (Date.now() >= deadline) {
             selectedAnswer = null;
+        } else if (!paused && currentQuestion) {
+            clearInterval(timer);
+            timer = setInterval(updateTimer, 250);
+            updateTimer();
         }
     }
 }
