@@ -1,4 +1,12 @@
 <?php
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Project design, game logic and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 require __DIR__ . '/pages.php';
 if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'POST'], true)) {
     pageResponse(405, ['message' => 'GET or POST request required.']);

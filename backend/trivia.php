@@ -1,7 +1,16 @@
 <?php
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Application design and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 
 // Open Trivia Database (https://opentdb.com/), CC BY-SA 4.0
 // https://creativecommons.org/licenses/by-sa/4.0/ — text decoded and options shuffled.
+// Trivia retrieval and normalization implemented with OpenAI Codex assistance.
 function fetchTriviaQuestions(string $difficulty): array
 {
     if (!in_array($difficulty, ['easy', 'medium', 'hard'], true)) {

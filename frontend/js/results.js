@@ -1,3 +1,11 @@
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Project design, game logic and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 (() => {
     const dialog = document.getElementById('deleteHistoryDialog');
     const form = document.getElementById('deleteHistoryForm');
@@ -9,6 +17,7 @@
         if (button.disabled) return;
         button.disabled = true;
         try {
+            // Form-action lookup corrected with OpenAI Codex assistance.
             await Page.request(form.getAttribute('action'), { method: 'POST', body: new FormData(form) });
             window.location.replace('results.html');
         } catch (error) {

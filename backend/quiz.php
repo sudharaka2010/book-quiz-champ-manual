@@ -1,4 +1,12 @@
 <?php
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Project design, game logic and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 
 // Book Quiz Champ - Quiz API
 require __DIR__ . '/session.php';
@@ -150,6 +158,7 @@ if ($action === 'start' && $method === 'POST') {
         sendResponse(422, ['message' => 'Invalid difficulty.']);
     }
 
+    // Trivia retrieval and start-state recheck adapted with OpenAI Codex assistance.
     $game = quizStartGame($pdo, $difficulty);
     $expectedGame = $game['game_id'];
     // Release the player lock during the external request.

@@ -1,3 +1,11 @@
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Application design and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 
 const registerForm = document.getElementById("registerForm");
 const loginForm = document.getElementById("loginForm");
