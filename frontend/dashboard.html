@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - Book Quiz Champ</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<p id="pageStatus" role="status" aria-live="polite">Loading...</p>
+<main class="container dashboard-container" hidden>
+    <header class="dashboard-header">
+        <h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
+        <button id="logoutButton" type="button">Logout</button>
+    </header>
+    <h2 class="visually-hidden">Player Dashboard</h2>
+    <section class="dashboard-player" aria-label="Player profile">
+        <div id="playerHeading"><h2 id="welcome"></h2><p class="profile-summary"><span id="playerId"></span> &middot; <a href="profile.html">Edit Profile</a></p></div>
+    </section>
+    <section class="player-stats" aria-label="Quiz statistics" id="playerStats"></section>
+    <div class="dashboard-columns">
+        <div class="dashboard-gameplay">
+            <section class="dashboard-panel" id="continuePlaying"><h3>Continue Playing</h3><div id="continueContent"></div></section>
+            <section class="dashboard-panel">
+                <div class="quiz-book-heading"><h3>IT Quiz Book</h3><button type="button" id="howToPlayButton" class="quiz-secondary" aria-haspopup="dialog" aria-controls="howToPlayDialog">How to Play</button></div>
+                <p id="replayError" class="quiz-feedback error" role="alert" hidden></p>
+                <p id="gameStatus"></p>
+                <p id="activeDifficulty" hidden>Active difficulty: <strong></strong></p>
+                <form id="difficultyForm">
+                    <div class="difficulty-options" role="group" aria-label="Quiz difficulty"></div>
+                    <div class="difficulty-actions" id="difficultyActions" hidden>
+                        <button type="button" id="clearDifficulty" class="quiz-secondary" disabled>Clear Selection</button>
+                        <button type="submit" id="startQuizButton" disabled>Start Quiz</button>
+                    </div>
+                    <p id="difficultyStatus" role="status" aria-live="polite"></p>
+                </form>
+                <form class="replay-section" id="replayForm" method="post" action="../backend/dashboard.php" hidden>
+                    <p><strong>Ready to play again?</strong></p><p>Your previous results will be saved.</p>
+                    <input type="hidden" name="action" value="replay"><input type="hidden" name="csrf"><input type="hidden" name="game_id">
+                    <button type="submit" class="quiz-link"><span aria-hidden="true">&#8634;</span> Replay Game</button>
+                </form>
+            </section>
+            <section class="dashboard-panel"><h3>&#127942; Top 3 Players</h3><div id="topPlayers"></div><a class="quiz-link" href="leaderboard.html">View Leaderboard</a></section>
+        </div>
+        <div class="dashboard-overview">
+            <section class="dashboard-panel"><h3>Recent Results</h3><div id="recentResults"></div><a class="quiz-link results-history-link" href="results.html">View All Results</a></section>
+            <section class="dashboard-panel"><h3>Achievements</h3><div class="achievement-list" id="achievements"></div></section>
+        </div>
+    </div>
+    <p id="message" role="status" aria-live="polite"></p>
+</main>
+    <dialog id="howToPlayDialog" class="how-to-play-dialog" aria-labelledby="howToPlayTitle">
+        <h2 id="howToPlayTitle">How to Play</h2>
+        <ol>
+            <li>Choose any available difficulty: Easy, Medium or Hard. Click <strong>Start Quiz</strong> when ready.</li>
+            <li>Answer four IT questions. All four share one two-minute timer. Each correct answer earns one quiz point; unanswered questions score zero when time runs out.</li>
+            <li>Score 3/4 or 4/4 to pass normally. A score of 2/4 unlocks a <strong>Banana Bonus Challenge</strong> with up to three attempts.</li>
+            <li>Solve the bonus to earn Bonus Passed. Your score stays 2/4; the bonus does not award Banana points.</li>
+            <li>Each difficulty has one normal Banana hint opportunity. Opening <strong>Get Hint</strong> records Hint Used and removes the no-hints reward. Solve its puzzle during the selected question to record Hint Unlocked and earn 10 Banana points. The timer keeps running; each wrong puzzle answer deducts 10 seconds.</li>
+            <li>Click <strong>Pause Quiz</strong> or <strong>Back to Dashboard</strong> to pause and save your progress. Use Resume Quiz to continue.</li>
+            <li>Play Easy, Medium and Hard once per game, in any order. Passed, Bonus Passed and Not Passed complete a difficulty; a pending bonus must be resolved first.</li>
+            <li>Normal passes earn 10/15/20 overall points for Easy/Medium/Hard. A perfect score adds 5, and a normal pass without hints adds 5. Bonus passes earn 5/8/10. Banana points are separate.</li>
+            <li>After all three difficulties are completed, click <strong>Replay Game</strong> to unlock a fresh game. Previous results stay saved. The leaderboard uses your highest-scoring completed game.</li>
+            <li>Review Recent Results, <strong>View All Results</strong> and the leaderboard from your Dashboard.</li>
+        </ol>
+        <button type="button" id="closeHowToPlay">Close</button>
+    </dialog>
+
+
+<script src="js/pages.js"></script>
+<script src="js/auth.js"></script><script src="js/dashboard.js"></script>
+</body>
+</html>

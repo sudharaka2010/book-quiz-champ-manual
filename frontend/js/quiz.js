@@ -535,12 +535,12 @@ document.querySelectorAll(".dashboard-link").forEach(link => {
     link.addEventListener("click", async event => {
         event.preventDefault();
         if (!currentQuestion) {
-            if (!resultSection.hidden) window.location.href = "dashboard.php";
+            if (!resultSection.hidden) window.location.href = "dashboard.html";
             else showFeedback(answerFeedback, "Please wait for the quiz to load before returning to the dashboard.", "error");
             return;
         }
         if (busy || hintBusy || pauseBusy) return;
-        if (await setQuizPaused(true)) window.location.href = "dashboard.php";
+        if (await setQuizPaused(true)) window.location.href = "dashboard.html";
     });
 });
 
