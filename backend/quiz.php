@@ -13,7 +13,7 @@ if (!isLoggedIn()) {
     sendResponse(401, ['message' => 'Please log in first.']);
 }
 
-$questions = require __DIR__ . '/questions.php';
+require_once __DIR__ . '/trivia.php';
 $action = $_GET['action'] ?? '';
 $method = $_SERVER['REQUEST_METHOD'];
 
@@ -73,10 +73,10 @@ function checkQuizCsrf(): void
 }
 
 // Return a question without its correct answer.
-function currentQuestion(array $quiz, array $questions): array
+function currentQuestion(array $quiz): array
 {
     $index = $quiz['index'];
-    $item = selectedQuizQuestion($quiz, $questions);
+    $item = selectedQuizQuestion($quiz);
 
     return [
         'id' => $item['id'],
@@ -92,6 +92,25 @@ function currentQuestion(array $quiz, array $questions): array
         'paused' => isset($quiz['paused_at']),
         'seconds_left' => quizSecondsLeft($quiz)
     ];
+}
+
+// Recheck under the player lock after question retrieval as well.
+function quizStartGame(PDO $pdo, string $difficulty): array
+{
+    if (pendingBonus($pdo)) {
+        sendResponse(409, ['message' => 'Finish your Banana Bonus Challenge first.']);
+    }
+    if (isset($_SESSION['quiz']) && !($_SESSION['quiz']['completed'] ?? false)) {
+        sendResponse(409, ['message' => 'Finish your current quiz first.']);
+    }
+    $game = getPlayerGameState($pdo, (int) $_SESSION['player_id']);
+    if ($game['complete']) {
+        sendResponse(409, ['message' => 'Game Completed! You have finished Easy, Medium and Hard.']);
+    }
+    if (in_array($difficulty, $game['completed'], true)) {
+        sendResponse(409, ['message' => ucfirst($difficulty) . ' is completed and cannot be played again.']);
+    }
+    return $game;
 }
 
 // POST requests must include a valid CSRF token.
@@ -127,51 +146,30 @@ if ($action === 'start' && $method === 'POST') {
     $difficulty = $data->difficulty ?? null;
 
     if (!is_string($difficulty) ||
-        !isset($questions[$difficulty])) {
+        !in_array($difficulty, ['easy', 'medium', 'hard'], true)) {
         sendResponse(422, ['message' => 'Invalid difficulty.']);
     }
 
-    if (pendingBonus($pdo)) {
-        sendResponse(409, ['message' => 'Finish your Banana Bonus Challenge first.']);
+    $game = quizStartGame($pdo, $difficulty);
+    $expectedGame = $game['game_id'];
+    // Release the player lock during the external request.
+    $pdo->rollBack();
+    try {
+        $questions = fetchTriviaQuestions($difficulty);
+    } catch (Throwable $e) {
+        sendResponse(503, ['message' => 'Unable to load quiz questions. Please try again in a few seconds.']);
     }
-
-    // Do not accidentally reset an unfinished quiz.
-    if (isset($_SESSION['quiz']) &&
-        !($_SESSION['quiz']['completed'] ?? false)) {
-        sendResponse(409, [
-            'message' => 'Finish your current quiz first.'
-        ]);
-    }
-
-    $game = getPlayerGameState($pdo, (int) $_SESSION['player_id']);
-    if ($game['complete']) {
-        sendResponse(409, ['message' => 'Game Completed! You have finished Easy, Medium and Hard.']);
-    }
-    if (in_array($difficulty, $game['completed'], true)) {
-        sendResponse(409, ['message' => ucfirst($difficulty) . ' is completed and cannot be played again.']);
-    }
-
-    // The player lock makes selection, history and progress one atomic update.
-    $stmt = $pdo->prepare('SELECT question_history FROM users WHERE id = :id');
-    $stmt->execute(['id' => $_SESSION['player_id']]);
-    $history = json_decode($stmt->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
-    $levelHistory = $history[$difficulty] ?? [];
-    // Results from before this migration used the original four questions.
-    if (!$levelHistory) {
-        $stmt = $pdo->prepare('SELECT 1 FROM quiz_results WHERE user_id = :id AND difficulty = :difficulty LIMIT 1');
-        $stmt->execute(['id' => $_SESSION['player_id'], 'difficulty' => $difficulty]);
-        if ($stmt->fetchColumn()) {
-            $legacy = ['easy' => [1, 2, 3, 4], 'medium' => [5, 6, 7, 8], 'hard' => [9, 10, 11, 12]];
-            $levelHistory = ['seen' => $legacy[$difficulty], 'previous' => $legacy[$difficulty]];
+    try {
+        loadQuizProgress($pdo);
+        $game = quizStartGame($pdo, $difficulty);
+        if ($game['game_id'] !== $expectedGame) {
+            sendResponse(409, ['message' => 'Your game has changed. Refresh the dashboard and try again.']);
         }
+    } catch (DomainException $e) {
+        sendResponse(409, ['message' => $e->getMessage()]);
+    } catch (Throwable $e) {
+        sendResponse(503, ['message' => 'Could not restore quiz progress. Please try again.']);
     }
-    $selectedIds = selectQuizQuestions($questions[$difficulty], $levelHistory);
-    $history[$difficulty] = [
-        'seen' => array_values(array_unique(array_merge($levelHistory['seen'] ?? [], $selectedIds))),
-        'previous' => $selectedIds
-    ];
-    $stmt = $pdo->prepare('UPDATE users SET question_history = :history WHERE id = :id');
-    $stmt->execute(['history' => json_encode($history, JSON_THROW_ON_ERROR), 'id' => $_SESSION['player_id']]);
 
     // Reset the Banana challenge when starting a new quiz.
     unset($_SESSION['banana']);
@@ -179,7 +177,8 @@ if ($action === 'start' && $method === 'POST') {
     $now = microtime(true);
     $_SESSION['quiz'] = [
         'game_id' => $game['game_id'],
-        'question_ids' => $selectedIds,
+        'question_ids' => array_column($questions, 'id'),
+        'questions' => $questions,
         'difficulty' => $difficulty,
         'index' => 0,
         'score' => 0,
@@ -194,8 +193,7 @@ if ($action === 'start' && $method === 'POST') {
     sendResponse(200, [
         'message' => 'Quiz started.',
         'question' => currentQuestion(
-            $_SESSION['quiz'],
-            $questions
+            $_SESSION['quiz']
         )
     ]);
 
@@ -220,8 +218,7 @@ if ($action === 'question' && $method === 'GET') {
 
     sendResponse(200, [
         'question' => currentQuestion(
-            $_SESSION['quiz'],
-            $questions
+            $_SESSION['quiz']
         )
     ]);
 }
@@ -233,13 +230,13 @@ if (in_array($action, ['pause', 'resume'], true) && $method === 'POST') {
     if (!$quiz || $quiz['completed']) {
         sendResponse(409, ['message' => 'No unfinished quiz to pause or resume.']);
     }
-    if (($data->question_id ?? null) !== selectedQuizQuestion($quiz, $questions)['id']) {
+    if (($data->question_id ?? null) !== selectedQuizQuestion($quiz)['id']) {
         sendResponse(409, ['message' => 'This is not the current question.']);
     }
     $now = microtime(true);
     if ($action === 'pause' && !isset($quiz['paused_at'])) {
         if ($quiz['deadline'] <= $now) {
-            sendResponse(409, ['message' => 'Time is up.', 'question' => currentQuestion($quiz, $questions)]);
+            sendResponse(409, ['message' => 'Time is up.', 'question' => currentQuestion($quiz)]);
         }
         $_SESSION['quiz']['paused_at'] = $now;
     } elseif ($action === 'resume' && isset($quiz['paused_at'])) {
@@ -250,7 +247,7 @@ if (in_array($action, ['pause', 'resume'], true) && $method === 'POST') {
         }
         $_SESSION['quiz']['paused_at'] = null;
     }
-    sendResponse(200, ['question' => currentQuestion($_SESSION['quiz'], $questions)]);
+    sendResponse(200, ['question' => currentQuestion($_SESSION['quiz'])]);
 }
 
 // SUBMIT ANSWER
@@ -270,17 +267,17 @@ if ($action === 'answer' && $method === 'POST') {
 
     if (isset($quiz['paused_at'])) {
         sendResponse(409, ['message' => 'Resume the quiz before answering.',
-            'question' => currentQuestion($quiz, $questions)]);
+            'question' => currentQuestion($quiz)]);
     }
 
     $data = readJson();
     $questionId = $data->question_id ?? null;
     $answer = $data->answer ?? null;
 
-    $item = selectedQuizQuestion($quiz, $questions);
+    $item = selectedQuizQuestion($quiz);
 
     // Prevent old or duplicate question submissions.
-    if (!is_int($questionId) || $questionId !== $item['id']) {
+    if (!is_string($questionId) || $questionId !== $item['id']) {
         sendResponse(409, [
             'message' => 'This is not the current question.'
         ]);
@@ -307,7 +304,7 @@ if ($action === 'answer' && $method === 'POST') {
     sendResponse(200, [
         'completed' => false, 'correct' => $correct, 'expired' => false,
         'score' => $_SESSION['quiz']['score'],
-        'question' => currentQuestion($_SESSION['quiz'], $questions)
+        'question' => currentQuestion($_SESSION['quiz'])
     ]);
 }
 
@@ -320,7 +317,7 @@ if ($action === 'result' && $method === 'GET') {
     $gameId = $_GET['game_id'] ?? null;
     $difficulty = $_GET['difficulty'] ?? null;
     if (($gameId !== null && (!is_string($gameId) || !ctype_digit($gameId) || (int) $gameId < 1)) ||
-        ($difficulty !== null && (!is_string($difficulty) || !isset($questions[$difficulty]))) ||
+        ($difficulty !== null && (!is_string($difficulty) || !in_array($difficulty, ['easy', 'medium', 'hard'], true))) ||
         ($resultId === null && $difficulty === null)) {
         sendResponse(422, ['message' => 'Specify a valid difficulty or result ID and game.']);
     }
