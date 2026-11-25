@@ -288,7 +288,7 @@ if (loginForm) {
             if (version !== credentialsVersion) return;
 
             if (result.success) {
-                window.location.href = "dashboard.php";
+                window.location.href = "dashboard.html";
                 return;
             }
 

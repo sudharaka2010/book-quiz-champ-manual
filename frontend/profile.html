@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Player Profile - Book Quiz Champ</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<p id="pageStatus" role="status" aria-live="polite">Loading...</p>
+<main class="container profile-container" hidden>
+<h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
+    <h2>Player Profile</h2><div id="profileAvatar"></div>
+    <p><strong>Player ID:</strong> <span id="playerId"></span></p>
+    <p class="profile-email"><strong id="emailLabel">Verified email:</strong> <span id="playerEmail"></span></p>
+    <p><strong>Joined:</strong> <span id="playerJoined"></span></p>
+    <form id="profileForm" action="../backend/profile.php" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf"><input type="hidden" name="MAX_FILE_SIZE" value="2097152">
+        <label for="profileName">Full Name</label><input id="profileName" name="name" required maxlength="100">
+        <label for="profileImage">Profile picture (JPG, PNG or WebP; up to 2 MB)</label>
+        <input id="profileImage" name="profile_image" type="file" accept="image/jpeg,image/png,image/webp">
+        <button type="submit">Save Profile</button>
+    </form>
+    <p id="message" role="status" aria-live="polite"></p><a class="back-link" href="dashboard.html">Back to Dashboard</a>
+</main>
+
+<script src="js/pages.js"></script>
+<script src="js/profile.js"></script>
+</body>
+</html>

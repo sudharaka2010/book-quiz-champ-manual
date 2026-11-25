@@ -51,20 +51,34 @@ function leaderboardImagePath(?string $filename): ?string
     return is_file($path) ? $path : null;
 }
 
-function leaderboardAvatar(array $player): void
+function leaderboardPlayer(array $player): array
 {
-    if (leaderboardImagePath($player['profile_image'])) {
-        echo '<img class="profile-avatar" src="../backend/leaderboard.php?action=image&amp;player='
-            . (int) $player['id'] . '" alt="Player profile picture" loading="lazy">';
-    } else {
-        echo '<span class="profile-avatar default-avatar" role="img" aria-label="Default avatar">&#128100;</span>';
+    $public = ['id' => (int) $player['id'], 'name' => $player['name'],
+        'display_id' => playerDisplayId((int) $player['id']),
+        'image_url' => leaderboardImagePath($player['profile_image'])
+            ? '../backend/leaderboard.php?action=image&player=' . (int) $player['id'] : null];
+    foreach (array_keys(leaderboardCategories()) as $category) {
+        $public[$category] = (int) $player[$category];
     }
+    return $public;
 }
 
-// This endpoint serves public avatar images only; all editing stays in profile.php.
+// Rankings and avatar reads share the existing authenticated endpoint.
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) return;
-header('Cache-Control: no-store');
-if (!isLoggedIn()) { http_response_code(401); exit('Please log in first.'); }
+require __DIR__ . '/pages.php';
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && ($_GET['action'] ?? '') === 'data') {
+    $category = $_GET['category'] ?? 'overall_points';
+    if (!is_string($category) || !array_key_exists($category, leaderboardCategories())) $category = 'overall_points';
+    try {
+        require __DIR__ . '/config.php';
+        getPlayerProfile($pdo);
+        pageResponse(200, ['categories' => leaderboardCategories(), 'category' => $category,
+            'player_id' => $_SESSION['player_id'],
+            'rankings' => array_map('leaderboardPlayer', getLeaderboard($pdo, $category))]);
+    } catch (Throwable $e) {
+        pageResponse(503, ['message' => 'Leaderboard unavailable. Check the database connection and required quiz-results migration.']);
+    }
+}
 if ($_SERVER['REQUEST_METHOD'] !== 'GET' || ($_GET['action'] ?? '') !== 'image') {
     http_response_code(404); exit;
 }

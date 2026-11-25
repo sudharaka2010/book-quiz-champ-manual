@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Results History - Book Quiz Champ</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<p id="pageStatus" role="status" aria-live="polite">Loading...</p>
+<main class="container results-container" hidden>
+<h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
+    <h2>Results History</h2><p class="results-player"><strong id="playerName"></strong> &middot; <span id="playerId"></span></p>
+    <dl class="history-stats" aria-label="Your official results summary" id="historyStats"></dl>
+    <p class="results-note" id="summaryNote"></p>
+    <p id="deleteError" class="quiz-feedback error" role="alert" hidden></p>
+    <div class="history-scroll" role="region" aria-label="Saved game history" tabindex="0" id="history"></div>
+    <a class="quiz-link" href="dashboard.html">Back to Dashboard</a>
+</main>
+<dialog id="deleteHistoryDialog" class="how-to-play-dialog" aria-labelledby="deleteHistoryTitle" aria-describedby="deleteHistoryMessage">
+    <h2 id="deleteHistoryTitle">Delete game history</h2>
+    <p id="deleteHistoryMessage"></p>
+    <form id="deleteHistoryForm" method="post" action="../backend/results.php">
+        <input type="hidden" name="action" value="delete_game">
+        <input type="hidden" name="csrf" value="">
+        <input type="hidden" name="game_id" id="deleteGameId">
+        <div class="history-delete-actions">
+            <button type="button" class="quiz-secondary" id="cancelHistoryDelete" autofocus>Cancel</button>
+            <button type="submit" class="history-confirm-delete">Delete</button>
+        </div>
+    </form>
+</dialog>
+
+<script src="js/pages.js"></script>
+<script src="js/results.js"></script>
+</body>
+</html>

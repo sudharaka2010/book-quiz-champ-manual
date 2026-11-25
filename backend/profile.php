@@ -29,11 +29,8 @@ function getPlayerProfile(PDO $pdo): array
 // These helpers can also be included by the profile and dashboard pages.
 if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') !== __FILE__) return;
 
-header('Cache-Control: no-store');
-if (!isLoggedIn()) {
-    http_response_code(401);
-    exit('Please log in first.');
-}
+require __DIR__ . '/pages.php';
+$status = 200;
 
 try {
     require __DIR__ . '/config.php';
@@ -57,14 +54,20 @@ try {
         readfile($path);
         exit;
     }
+    if (($_GET['action'] ?? '') === 'data' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        $message = $_SESSION['profile_message'] ?? '';
+        unset($_SESSION['profile_message']);
+        pageResponse(200, ['player' => pagePlayer($player) + [
+            'email' => $player['email'], 'email_verified' => $player['email_verified'],
+            'joined' => date('d M Y', strtotime($player['created_at']))
+        ], 'csrf' => $_SESSION['csrf'], 'message' => $message]);
+    }
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        http_response_code(405);
-        exit('POST request required.');
+        pageResponse(405, ['message' => 'POST request required.']);
     }
     $token = $_POST['csrf'] ?? '';
     if (!is_string($token) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $token)) {
-        http_response_code(403);
-        exit('Invalid security token. Reload the profile page.');
+        pageResponse(403, ['message' => 'Invalid security token. Reload the profile page.']);
     }
     $name = $_POST['name'] ?? '';
     if (!is_string($name) || trim($name) === '' || strlen(trim($name)) > 100) {
@@ -116,8 +119,10 @@ try {
     }
     $_SESSION['profile_message'] = 'Profile saved.';
 } catch (InvalidArgumentException $e) {
+    $status = 422;
     $_SESSION['profile_message'] = $e->getMessage();
 } catch (Throwable $e) {
+    $status = 503;
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
     if (isset($filename) && $filename && isset($directory) && is_file($directory . '/' . $filename)) {
         unlink($directory . '/' . $filename);
@@ -129,4 +134,4 @@ try {
     }
     $_SESSION['profile_message'] = 'Profile could not be saved. Check the database migration and try again.';
 }
-header('Location: ../frontend/profile.php', true, 303);
+pageResponse($status, ['message' => $_SESSION['profile_message']]);
