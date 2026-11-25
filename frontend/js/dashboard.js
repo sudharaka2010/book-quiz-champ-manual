@@ -75,7 +75,7 @@
             if (button.disabled) return;
             button.disabled = true;
             try {
-                await Page.request(replay.action, { method: 'POST', body: new FormData(replay) });
+                await Page.request(replay.getAttribute('action'), { method: 'POST', body: new FormData(replay) });
                 window.location.replace('dashboard.html');
             } catch (error) {
                 const message = document.getElementById('replayError');

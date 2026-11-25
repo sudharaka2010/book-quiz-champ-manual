@@ -9,7 +9,7 @@
         if (button.disabled) return;
         button.disabled = true;
         try {
-            await Page.request(form.action, { method: 'POST', body: new FormData(form) });
+            await Page.request(form.getAttribute('action'), { method: 'POST', body: new FormData(form) });
             window.location.replace('results.html');
         } catch (error) {
             dialog.close();
