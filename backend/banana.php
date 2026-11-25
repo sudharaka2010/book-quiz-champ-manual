@@ -168,9 +168,8 @@ if (!$quiz || $quiz['completed']) {
 if (isset($quiz['paused_at'])) {
     respond(409, ['message' => 'Resume the quiz before using Banana hints.']);
 }
-$questions = require __DIR__ . '/questions.php';
-$item = selectedQuizQuestion($quiz, $questions);
-if (!is_int($data->question_id ?? null) || $data->question_id !== $item['id']) {
+$item = selectedQuizQuestion($quiz);
+if (!is_string($data->question_id ?? null) || $data->question_id !== $item['id']) {
     respond(409, ['message' => 'This is not the current question.']);
 }
 if (microtime(true) >= $quiz['deadline']) {
