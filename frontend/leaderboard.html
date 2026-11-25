@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Leaderboard - Book Quiz Champ</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<p id="pageStatus" role="status" aria-live="polite">Loading...</p>
+<main class="container leaderboard-container" hidden>
+<h1 class="game-brand"><img class="game-logo" src="images/book-quiz-logo.png" alt="Book Quiz Champ"></h1>
+    <h2>Leaderboard</h2>
+    <form id="leaderboardFilter" class="leaderboard-filter" method="get" action="leaderboard.html">
+        <label for="rankingCategory">Rank by</label><select id="rankingCategory" name="category"></select>
+        <button type="submit">Show Rankings</button>
+    </form>
+    <div id="rankings"></div>
+    <details class="leaderboard-rules">
+        <summary>How rankings work</summary>
+        <p>Easy / Medium / Hard award 10 / 15 / 20 points for normal passes or 5 / 8 / 10 for bonus passes; failures earn 0.</p>
+        <p>Normal passes earn 5 extra points for a perfect score and 5 for passing without hints. Bonus passes earn no extra points.</p>
+        <p>Each difficulty counts once per game. Competitive statistics use your highest-scoring completed game (all three difficulties resolved); equal game scores prefer more perfect scores, then the earlier game. Banana Points are lifetime rewards. Player ties use completed levels, then perfect scores, then numeric Player ID.</p>
+    </details>
+    <a class="quiz-link" href="dashboard.html">Back to Dashboard</a>
+</main>
+
+<script src="js/pages.js"></script>
+<script src="js/leaderboard.js"></script>
+</body>
+</html>
