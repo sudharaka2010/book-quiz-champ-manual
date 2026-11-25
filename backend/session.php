@@ -1,4 +1,12 @@
 <?php
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Project design, game logic and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 
 // Shared session settings for login and dashboard.
 function startPlayerSession(): void
@@ -176,6 +184,7 @@ function replayPlayerGame(PDO $pdo, int $expectedGame): void
 }
 
 // Resolve gameplay and hints from the original persisted questions.
+// Saved-question lookup adapted with OpenAI Codex assistance.
 function selectedQuizQuestion(array $quiz): array
 {
     $item = $quiz['questions'][$quiz['index']] ?? null;
@@ -185,6 +194,7 @@ function selectedQuizQuestion(array $quiz): array
 }
 
 // Serialize quiz requests across sessions for the same player, including Banana.
+// External-question persistence and restoration changes assisted by OpenAI Codex.
 function loadQuizProgress(PDO $pdo): void
 {
     $pdo->beginTransaction();

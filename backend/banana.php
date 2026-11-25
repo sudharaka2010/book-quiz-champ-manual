@@ -1,4 +1,12 @@
 <?php
+/*
+ * Project: Book Quiz Champ
+ * Developer: Sudharaka Lakshan
+ * Module: CIS046-3 Software for Enterprise
+ * Project design, game logic and implementation decisions: Developer.
+ * AI assistance: Part of an AI-assisted project; see README.md for details.
+ * AI-assisted code is subject to developer review and understanding.
+ */
 
 // Book Quiz Champ - Banana API
 require __DIR__ . '/session.php';
@@ -168,6 +176,7 @@ if (!$quiz || $quiz['completed']) {
 if (isset($quiz['paused_at'])) {
     respond(409, ['message' => 'Resume the quiz before using Banana hints.']);
 }
+// External-question lookup adapted with OpenAI Codex assistance.
 $item = selectedQuizQuestion($quiz);
 if (!is_string($data->question_id ?? null) || $data->question_id !== $item['id']) {
     respond(409, ['message' => 'This is not the current question.']);
