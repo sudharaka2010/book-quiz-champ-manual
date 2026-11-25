@@ -175,41 +175,13 @@ function replayPlayerGame(PDO $pdo, int $expectedGame): void
     $stmt->execute(['id' => $_SESSION['player_id']]);
 }
 
-// Resolve all gameplay and hints through the persisted selection, never a bank index.
-function selectedQuizQuestion(array $quiz, array $questions): array
+// Resolve gameplay and hints from the original persisted questions.
+function selectedQuizQuestion(array $quiz): array
 {
-    $id = $quiz['question_ids'][$quiz['index']] ?? null;
-    foreach ($questions[$quiz['difficulty']] as $item) {
-        if ($item['id'] === $id) return $item;
-    }
-    throw new RuntimeException('Invalid selected question.');
-}
-
-// Sample without replacement, preferring unseen IDs and avoiding the last set.
-function selectQuizQuestions(array $bank, array $history): array
-{
-    $seen = $history['seen'] ?? [];
-    $previous = $history['previous'] ?? [];
-    $groups = [[], [], []];
-    foreach ($bank as $item) {
-        $id = $item['id'];
-        $group = in_array($id, $previous, true) ? 2 : (in_array($id, $seen, true) ? 1 : 0);
-        $groups[$group][] = $id;
-    }
-    $selected = [];
-    foreach ($groups as $pool) {
-        while ($pool && count($selected) < 4) {
-            $position = random_int(0, count($pool) - 1);
-            $selected[] = $pool[$position];
-            array_splice($pool, $position, 1);
-        }
-    }
-    if (count($selected) !== 4) throw new RuntimeException('Question bank is too small.');
-    for ($i = 3; $i > 0; $i--) {
-        $j = random_int(0, $i);
-        [$selected[$i], $selected[$j]] = [$selected[$j], $selected[$i]];
-    }
-    return $selected;
+    $item = $quiz['questions'][$quiz['index']] ?? null;
+    if (!is_array($item)) throw new RuntimeException('Invalid selected question.');
+    $item['hint'] = 'The correct answer is: ' . $item['options'][$item['answer']];
+    return $item;
 }
 
 // Serialize quiz requests across sessions for the same player, including Banana.
@@ -243,19 +215,30 @@ function loadQuizProgress(PDO $pdo): void
         !is_finite((float) $row['deadline'])) {
         throw new RuntimeException('Invalid saved quiz.');
     }
-    // NULL identifies a quiz saved before random selection was introduced.
-    $legacy = ['easy' => [1, 2, 3, 4], 'medium' => [5, 6, 7, 8], 'hard' => [9, 10, 11, 12]];
-    $ids = $row['question_ids'] === null ? $legacy[$row['difficulty']]
+    $selection = $row['question_ids'] === null ? null
         : json_decode($row['question_ids'], true, 512, JSON_THROW_ON_ERROR);
-    $bank = require __DIR__ . '/questions.php';
-    $validIds = array_column($bank[$row['difficulty']], 'id');
-    if (!is_array($ids) || !array_is_list($ids) || count($ids) !== 4 || count(array_unique($ids)) !== 4) {
-        throw new RuntimeException('Invalid saved question selection.');
+    if (!is_array($selection) || ($selection['source'] ?? null) !== 'opentdb') {
+        throw new DomainException('This saved quiz uses the previous question bank. Restore the previous application version to finish it before upgrading. Your progress has been preserved.');
     }
-    foreach ($ids as $id) {
-        if (!is_int($id) || !in_array($id, $validIds, true)) {
-            throw new RuntimeException('Unknown saved question.');
+    $questions = $selection['questions'] ?? null;
+    if (!is_array($questions) || !array_is_list($questions) || count($questions) !== 4) {
+        throw new RuntimeException('Invalid saved questions.');
+    }
+    $ids = [];
+    foreach ($questions as $item) {
+        if (!is_array($item) || !is_string($item['id'] ?? null) ||
+            !preg_match('/^[a-f0-9]{64}$/D', $item['id']) || in_array($item['id'], $ids, true) ||
+            !is_string($item['question'] ?? null) || trim($item['question']) === '' ||
+            !is_array($item['options'] ?? null) || !array_is_list($item['options']) ||
+            count($item['options']) !== 4 || !is_int($item['answer'] ?? null) ||
+            $item['answer'] < 0 || $item['answer'] > 3) {
+            throw new RuntimeException('Invalid saved question.');
         }
+        foreach ($item['options'] as $option) {
+            if (!is_string($option) || trim($option) === '') throw new RuntimeException('Invalid saved answer.');
+        }
+        if (count(array_unique($item['options'])) !== 4) throw new RuntimeException('Duplicate saved answers.');
+        $ids[] = $item['id'];
     }
     $_SESSION['quiz'] = [
         'timing' => $row['timing'] === null ? [
@@ -263,9 +246,9 @@ function loadQuizProgress(PDO $pdo): void
             'answers' => array_map(fn($number) => ['number' => $number, 'seconds' => null, 'outcome' => null],
                 $row['question_index'] > 0 ? range(1, (int) $row['question_index']) : [])
         ] : json_decode($row['timing'], true, 512, JSON_THROW_ON_ERROR),
-        'legacy_questions' => $row['question_ids'] === null,
         'game_id' => $game['game_id'],
         'question_ids' => $ids,
+        'questions' => $questions,
         'difficulty' => $row['difficulty'], 'index' => (int) $row['question_index'],
         'score' => (int) $row['score'], 'deadline' => (float) $row['deadline'],
         'hint_unlocked' => $row['hint_unlocked'] === true, 'completed' => false,
@@ -277,7 +260,7 @@ function loadQuizProgress(PDO $pdo): void
     }
     if ($row['banana_state'] !== null) {
         $banana = json_decode($row['banana_state'], true, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($banana) || !is_int($banana['question_id'] ?? null) ||
+        if (!is_array($banana) || !in_array($banana['question_id'] ?? null, $ids, true) ||
             !is_int($banana['solution'] ?? null) || $banana['solution'] < 0 ||
             $banana['solution'] > 9 || !is_bool($banana['attempted'] ?? null) ||
             !is_string($banana['question'] ?? null)) {
@@ -290,19 +273,6 @@ function loadQuizProgress(PDO $pdo): void
 function saveQuizProgress(PDO $pdo): void
 {
     $quiz = $_SESSION['quiz'] ?? null;
-    if (!empty($quiz['legacy_questions'])) {
-        // Record legacy questions before completion can remove the progress row.
-        $stmt = $pdo->prepare('SELECT question_history FROM users WHERE id = :id');
-        $stmt->execute(['id' => $_SESSION['player_id']]);
-        $history = json_decode($stmt->fetchColumn(), true, 512, JSON_THROW_ON_ERROR);
-        $level = $quiz['difficulty'];
-        $history[$level] = [
-            'seen' => array_values(array_unique(array_merge($history[$level]['seen'] ?? [], $quiz['question_ids']))),
-            'previous' => $quiz['question_ids']
-        ];
-        $stmt = $pdo->prepare('UPDATE users SET question_history = :history WHERE id = :id');
-        $stmt->execute(['history' => json_encode($history, JSON_THROW_ON_ERROR), 'id' => $_SESSION['player_id']]);
-    }
     if (!$quiz || $quiz['completed']) {
         $stmt = $pdo->prepare('DELETE FROM quiz_progress WHERE user_id = :id');
         $stmt->execute(['id' => $_SESSION['player_id']]);
@@ -317,7 +287,7 @@ function saveQuizProgress(PDO $pdo): void
         $stmt->execute([
             'id' => $_SESSION['player_id'], 'difficulty' => $quiz['difficulty'],
             'timing' => json_encode($quiz['timing'], JSON_THROW_ON_ERROR),
-            'questions' => json_encode($quiz['question_ids'], JSON_THROW_ON_ERROR),
+            'questions' => json_encode(['source' => 'opentdb', 'questions' => $quiz['questions']], JSON_THROW_ON_ERROR),
             'position' => $quiz['index'], 'score' => $quiz['score'],
             'deadline' => $quiz['deadline'], 'hint' => !empty($quiz['hint_unlocked']) ? 'true' : 'false',
             'paused' => $quiz['paused_at'] ?? null,
