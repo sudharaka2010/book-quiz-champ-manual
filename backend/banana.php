@@ -120,7 +120,7 @@ try {
     respond(503, ['message' => 'Saved quizzes are unavailable. Check the connection and apply the shared timer migration in database/schema.sql.']);
 }
 
-// Bonus state belongs to a saved 2/4 result, not to the browser session.
+// Bonus state belongs to a saved 1/4 or 2/4 result, not to the browser session.
 if (in_array($action, ['bonus_get', 'bonus_check'], true)) {
     if (!is_int($data->result_id ?? null)) respond(422, ['message' => 'Invalid result.']);
     $stmt = $pdo->prepare('SELECT * FROM quiz_results WHERE id = :result AND user_id = :player FOR UPDATE');
@@ -130,7 +130,7 @@ if (in_array($action, ['bonus_get', 'bonus_check'], true)) {
     if ($result['result_status'] !== 'bonus_pending') {
         respond(200, publicQuizResult($result));
     }
-    if ((int) $result['score'] !== 2 || (int) $result['bonus_attempts'] >= 3) {
+    if (!in_array((int) $result['score'], [1, 2], true) || (int) $result['bonus_attempts'] >= 3) {
         respond(409, ['message' => 'This bonus is not available.']);
     }
     $puzzle = $result['bonus_state'] === null ? null : json_decode($result['bonus_state'], true);
@@ -164,7 +164,7 @@ if (in_array($action, ['bonus_get', 'bonus_check'], true)) {
     // Bonus qualification never changes the numeric score or awards hint points.
     respond(200, publicQuizResult($result) + ['correct' => $correct,
         'submission_token' => $puzzle['submission_token'],
-        'message' => $correct ? 'Bonus Passed! Your quiz score remains 2/4.'
+        'message' => $correct ? 'Bonus Passed! Your quiz score remains ' . $result['score'] . '/4.'
             : ($result['bonus_attempts'] >= 3 ? 'Not Passed. Three attempts used.' : 'Incorrect. Try again.')]);
 }
 

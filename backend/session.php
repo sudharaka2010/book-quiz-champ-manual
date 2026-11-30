@@ -82,7 +82,7 @@ function finishQuiz(PDO $pdo): array
     $stmt->execute([
         'player' => $_SESSION['player_id'], 'game' => $quiz['game_id'],
         'difficulty' => $quiz['difficulty'], 'score' => $quiz['score'],
-        'status' => $quiz['score'] >= 3 ? 'passed' : ($quiz['score'] === 2 ? 'bonus_pending' : 'not_passed'),
+        'status' => $quiz['score'] >= 3 ? 'passed' : ($quiz['score'] >= 1 ? 'bonus_pending' : 'not_passed'),
         'used' => $quiz['hint_used'] ? 'true' : 'false',
         'unlocked' => $quiz['hint_unlocked'] ? 'true' : 'false',
         'timing' => json_encode($timing, JSON_THROW_ON_ERROR)

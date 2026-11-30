@@ -21,6 +21,25 @@ try {
         if (!is_string($token) || !hash_equals($_SESSION['csrf'], $token)) {
             pageResponse(403, ['message' => 'Invalid security token. Reload the dashboard.']);
         }
+        if (($_POST['action'] ?? '') === 'reset') {
+            if (($_POST['confirmed'] ?? '') !== 'yes') {
+                pageResponse(400, ['message' => 'Confirm Reset Game before continuing.']);
+            }
+            $playerId = (int) $_SESSION['player_id'];
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('SELECT pg_advisory_xact_lock(7241, :id)');
+            $stmt->execute(['id' => $playerId]);
+            foreach (['quiz_progress', 'quiz_results', 'banana_rewards'] as $table) {
+                $stmt = $pdo->prepare("DELETE FROM {$table} WHERE user_id = :id");
+                $stmt->execute(['id' => $playerId]);
+            }
+            $stmt = $pdo->prepare("UPDATE users SET current_game = 1, current_round = NULL,
+                question_history = '{}'::jsonb WHERE id = :id");
+            $stmt->execute(['id' => $playerId]);
+            $pdo->commit();
+            unset($_SESSION['quiz'], $_SESSION['banana']);
+            pageResponse(200, ['message' => 'Game reset. Your account and profile are unchanged.']);
+        }
         $expectedGame = $_POST['game_id'] ?? '';
         if (($_POST['action'] ?? '') !== 'replay' || !is_string($expectedGame) ||
             !ctype_digit($expectedGame) || (int) $expectedGame < 1) {
@@ -53,7 +72,7 @@ try {
     $results = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $progress = $game['progress'];
     $remainingSeconds = $progress ? (int) ceil(quizSecondsLeft($progress)) : 0;
-    $stmt = $pdo->prepare("SELECT id, difficulty, bonus_attempts FROM quiz_results
+    $stmt = $pdo->prepare("SELECT id, difficulty, score, bonus_attempts FROM quiz_results
         WHERE user_id = :id AND result_status = 'bonus_pending' ORDER BY completed_at, id LIMIT 1");
     $stmt->execute(['id' => $_SESSION['player_id']]);
     $pendingBonus = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -92,5 +111,11 @@ try {
     ]);
 } catch (Throwable $e) {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'reset') {
+        if ($e instanceof PDOException && $e->getCode() === '42501') {
+            pageResponse(503, ['message' => 'Game could not be reset because the application database role lacks permission. Ask the database owner to apply the grants in database/schema.sql. No reset changes were saved.']);
+        }
+        pageResponse(503, ['message' => 'Game could not be reset. No reset changes were saved. Please try again.']);
+    }
     pageResponse(503, ['message' => 'Dashboard unavailable. Check the database schema and required migration.']);
 }

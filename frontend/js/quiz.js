@@ -346,8 +346,8 @@ function showResult(result) {
         `${result.score} / ${result.total}`;
 
     document.getElementById("resultMessage").textContent = result.status === 'bonus_passed'
-        ? 'Bonus Passed! Your score remains 2/4.' : result.bonus_available
-        ? 'Score: 2/4. A Banana Bonus Challenge is available.' : result.passed
+        ? `Bonus Passed! Your score remains ${result.score}/4.` : result.bonus_available
+        ? `Score: ${result.score}/4. A Banana Bonus Challenge is available.` : result.passed
             ? "Congratulations! You passed the quiz."
             : "Not Passed. You can practise and try again.";
 

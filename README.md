@@ -23,12 +23,14 @@ Players complete Easy, Medium and Hard computer quizzes, solve Banana puzzles fo
 3. Choose an available difficulty from the dashboard and select **Start Quiz**.
 4. Answer four multiple-choice IT questions within the **shared 120-second timer**. Select an option and submit each answer.
 5. Optionally select **Get Hint** and solve a Banana puzzle to reveal the current IT answer. The timer continues during the challenge.
-6. If you score 2/4, complete the eligible Banana Bonus Challenge before starting another difficulty.
+6. If you score 1/4 or 2/4, complete the eligible Banana Bonus Challenge before starting another difficulty.
 7. Use **Pause Quiz** when needed, or **Back to Dashboard**, which pauses your quiz. Resume the saved quiz from the dashboard.
 8. Finish all three difficulties in any order, then review your results, achievements and leaderboard rankings.
 9. Select **Replay Game** to begin another game while retaining previous results.
 
 A completed game requires finishing all three difficulties, not necessarily passing every difficulty. Completed difficulties stay locked until Replay Game. An unfinished quiz or pending bonus blocks starting another difficulty.
+
+Reset Game at the bottom of the dashboard asks for confirmation before deleting your gameplay, results and Banana rewards and returning to Game 1. Your account, profile and login remain unchanged. Replay Game continues to preserve history.
 
 Explicitly pause before leaving a quiz. Closing the browser or logging out does not automatically guarantee that the timer is paused.
 
@@ -43,10 +45,10 @@ Explicitly pause before leaving a quiz. Closing the browser or logging out does 
 | Time limit | Shared 120 seconds per difficulty, starting after question retrieval |
 | Correct answer | One quiz mark |
 | Normal pass | 3/4 or 4/4 |
-| Bonus qualification | 2/4 |
-| Failure | 0/4 or 1/4, or three unsuccessful bonus attempts |
+| Bonus qualification | 1/4 or 2/4 |
+| Failure | 0/4, or three unsuccessful bonus attempts |
 | Bonus attempts | Maximum of three |
-| Bonus success | Bonus Passed; numerical score remains 2/4 |
+| Bonus success | Bonus Passed; original numerical score remains unchanged |
 | Timer expiry | Unanswered questions receive no marks |
 
 ### Banana hints
@@ -184,7 +186,7 @@ book-quiz-champ-manual/
 | `quiz_results` | Completed quiz results and timing history |
 | `banana_rewards` | Earned Banana reward points |
 
-External questions, shuffled options and private answer positions persist using JSONB. Apply the complete `database/schema.sql` file, including its trailing `ALTER` statements. Open Trivia Database integration required no additional schema migration.
+External questions, shuffled options and private answer positions persist using JSONB. Apply the complete `database/schema.sql` file, including its trailing `ALTER` statements. Open Trivia Database integration required no additional schema migration. For the expanded 1/4 and 2/4 bonus eligibility, run the final constraint migration in this file as the table owner. It changes no historical result rows.
 
 **Upgrade note:** unfinished quizzes from the old numeric-ID question bank cannot automatically resume with the external question source. Finish them using the previous application version before upgrading. Existing historical results remain preserved; missing historical timing or hint information is shown as **Not recorded**.
 

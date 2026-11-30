@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS quiz_results (
     hint_used BOOLEAN,
     CONSTRAINT quiz_results_result_status_score_check CHECK (result_status IS NULL OR
         (result_status = 'passed' AND score >= 3) OR
-        (result_status IN ('bonus_pending', 'bonus_passed') AND score = 2) OR
+        (result_status IN ('bonus_pending', 'bonus_passed') AND score IN (1, 2)) OR
         (result_status = 'not_passed' AND score < 3))
 );
 
@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS quiz_progress (
 -- Run as the table owner in pgAdmin. The application role needs these rights.
 GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_progress TO book_quiz_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON quiz_results TO book_quiz_app;
+GRANT DELETE ON banana_rewards TO book_quiz_app;
 
 -- Additive migration for an existing book_quiz_champDB (run as table owner).
 -- NULL question_ids preserves the original fixed question order on first load.
@@ -84,3 +85,12 @@ ALTER TABLE quiz_progress ADD COLUMN IF NOT EXISTS timing JSONB;
 ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS timing JSONB;
 ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS hint_unlocked BOOLEAN;
 ALTER TABLE quiz_results ADD COLUMN IF NOT EXISTS bonus_used BOOLEAN;
+
+-- Widen bonus eligibility without changing historical rows. Run as table owner.
+BEGIN;
+ALTER TABLE quiz_results DROP CONSTRAINT IF EXISTS quiz_results_result_status_score_check;
+ALTER TABLE quiz_results ADD CONSTRAINT quiz_results_result_status_score_check CHECK (result_status IS NULL OR
+    (result_status = 'passed' AND score >= 3) OR
+    (result_status IN ('bonus_pending', 'bonus_passed') AND score IN (1, 2)) OR
+    (result_status = 'not_passed' AND score < 3));
+COMMIT;
