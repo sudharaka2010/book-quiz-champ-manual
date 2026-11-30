@@ -572,3 +572,18 @@ button.quiz-secondary:not(:disabled):hover, .quiz-link.quiz-secondary:hover, #lo
 .history-timing { margin-top: 0.5rem; font-size: 0.9em; }
 .history-timing summary { cursor: pointer; }
 .history-timing p { margin: 0.25rem 0; }
+
+.dashboard-reset { margin-top: 16px; text-align: center; }
+button.reset-game-button {
+    width: auto;
+    min-width: 160px;
+    margin-top: 0;
+    padding: 9px 20px;
+    background: #e6e7e8;
+    color: #3f4448;
+    border: 1px solid #c7cacc;
+    box-shadow: none;
+    font-size: 0.9rem;
+}
+button.reset-game-button:not(:disabled):hover { background: #dadddf; }
+#resetGameError { color: #a52222; font-size: 0.9rem; }

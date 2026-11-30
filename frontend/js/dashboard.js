@@ -33,7 +33,7 @@
         };
         if (data.pending_bonus) {
             const bonus = data.pending_bonus;
-            content.append(el('p', '', levelName(bonus.difficulty) + ' \u00b7 Score 2/4 \u00b7 Bonus pending'),
+            content.append(el('p', '', levelName(bonus.difficulty) + ' \u00b7 Score ' + bonus.score + '/4 \u00b7 Bonus pending'),
                 el('p', '', bonus.bonus_attempts + ' of 3 attempts used'),
                 link('Resume Bonus Challenge', 'quiz.html?difficulty=' + encodeURIComponent(bonus.difficulty) + '&bonus=' + bonus.id));
         } else if (data.game.progress_conflict) {
@@ -150,6 +150,35 @@
         const howToPlayDialog = document.getElementById('howToPlayDialog');
         document.getElementById('howToPlayButton').addEventListener('click', () => howToPlayDialog.showModal());
         document.getElementById('closeHowToPlay').addEventListener('click', () => howToPlayDialog.close());
+
+        const resetDialog = document.getElementById('resetGameDialog');
+        const resetForm = document.getElementById('resetGameForm');
+        const resetButton = document.getElementById('resetGameButton');
+        const resetError = document.getElementById('resetGameError');
+        resetForm.elements.csrf.value = data.csrf;
+        resetButton.addEventListener('click', () => {
+            resetError.hidden = true;
+            resetDialog.showModal();
+        });
+        document.getElementById('cancelGameReset').addEventListener('click', () => resetDialog.close());
+        resetForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            const confirmButton = resetForm.querySelector('[type="submit"]');
+            if (confirmButton.disabled) return;
+            confirmButton.disabled = true;
+            resetButton.disabled = true;
+            try {
+                await Page.request(resetForm.getAttribute('action'), { method: 'POST', body: new FormData(resetForm) });
+                window.location.replace('dashboard.html');
+            } catch (error) {
+                resetDialog.close();
+                resetError.textContent = error.message;
+                resetError.hidden = false;
+            } finally {
+                confirmButton.disabled = false;
+                resetButton.disabled = false;
+            }
+        });
 
         const difficultyForm = document.getElementById('difficultyForm');
         const difficultyChoices = difficultyForm.querySelectorAll('[data-difficulty]');

@@ -56,14 +56,31 @@
         </div>
     </div>
     <p id="message" role="status" aria-live="polite"></p>
+    <div class="dashboard-reset">
+        <button type="button" id="resetGameButton" class="reset-game-button" aria-haspopup="dialog" aria-controls="resetGameDialog">Reset Game</button>
+        <p id="resetGameError" role="alert" hidden></p>
+    </div>
 </main>
+    <dialog id="resetGameDialog" class="how-to-play-dialog" aria-labelledby="resetGameTitle" aria-describedby="resetGameMessage">
+        <h2 id="resetGameTitle">Reset Game</h2>
+        <p id="resetGameMessage">Are you sure you want to reset your game? All your game progress, results and Banana points will be permanently deleted. Your account will remain unchanged.</p>
+        <form id="resetGameForm" method="post" action="../backend/dashboard.php">
+            <input type="hidden" name="action" value="reset">
+            <input type="hidden" name="csrf">
+            <input type="hidden" name="confirmed" value="yes">
+            <div class="history-delete-actions">
+                <button type="button" id="cancelGameReset" class="reset-game-button" autofocus>Cancel</button>
+                <button type="submit" class="reset-game-button">Reset</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="howToPlayDialog" class="how-to-play-dialog" aria-labelledby="howToPlayTitle">
         <h2 id="howToPlayTitle">How to Play</h2>
         <ol>
             <li>Choose any available difficulty: Easy, Medium or Hard. Click <strong>Start Quiz</strong> when ready.</li>
             <li>Answer four IT questions. All four share one two-minute timer. Each correct answer earns one quiz point; unanswered questions score zero when time runs out.</li>
-            <li>Score 3/4 or 4/4 to pass normally. A score of 2/4 unlocks a <strong>Banana Bonus Challenge</strong> with up to three attempts.</li>
-            <li>Solve the bonus to earn Bonus Passed. Your score stays 2/4; the bonus does not award Banana points.</li>
+            <li>Score 3/4 or 4/4 to pass normally. A score of 1/4 or 2/4 unlocks a <strong>Banana Bonus Challenge</strong> with up to three attempts. A score of 0/4 is Not Passed without a bonus.</li>
+            <li>Solve the bonus to earn Bonus Passed. Your original score is preserved; the bonus does not award Banana points. Three unsuccessful attempts result in Not Passed.</li>
             <li>Each difficulty has one normal Banana hint opportunity. Opening <strong>Get Hint</strong> records Hint Used and removes the no-hints reward. Solve its puzzle during the selected question to record Hint Unlocked and earn 10 Banana points. The timer keeps running; each wrong puzzle answer deducts 10 seconds.</li>
             <li>Click <strong>Pause Quiz</strong> or <strong>Back to Dashboard</strong> to pause and save your progress. Use Resume Quiz to continue.</li>
             <li>Play Easy, Medium and Hard once per game, in any order. Passed, Bonus Passed and Not Passed complete a difficulty; a pending bonus must be resolved first.</li>
